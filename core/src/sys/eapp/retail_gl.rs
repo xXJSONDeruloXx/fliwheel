@@ -94,6 +94,8 @@ pub(super) struct RetailGl {
     pub additive_pipes: HashSet<u32>,
     pub draws_this_frame: usize,
     pub frames_presented: u64,
+    /// `FLIWHEEL_RETAIL_GL_TRACE`: log every draw to stderr.
+    trace: bool,
 }
 
 impl RetailGl {
@@ -122,6 +124,7 @@ impl RetailGl {
             additive_pipes: HashSet::new(),
             draws_this_frame: 0,
             frames_presented: 0,
+            trace: std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE").is_some(),
         }
     }
 
@@ -261,7 +264,11 @@ impl RetailGl {
                     let mut v = [0f32; 4];
                     for (i, o) in v.iter_mut().enumerate() {
                         let w = mem.read32(ptr + i as u32 * 4);
-                        *o = if fixed { w as i32 as f32 / 65536.0 } else { f32::from_bits(w) };
+                        *o = if fixed {
+                            w as i32 as f32 / 65536.0
+                        } else {
+                            f32::from_bits(w)
+                        };
                     }
                     self.modulate = v;
                 }
@@ -342,7 +349,11 @@ impl RetailGl {
             165 | 166 => {
                 let m = regs[0];
                 if m != 0 {
-                    let one = if ordinal == 166 { 0x1_0000 } else { 1.0f32.to_bits() };
+                    let one = if ordinal == 166 {
+                        0x1_0000
+                    } else {
+                        1.0f32.to_bits()
+                    };
                     for i in 0..16u32 {
                         mem.write32(m + i * 4, if i % 5 == 0 { one } else { 0 });
                     }
@@ -389,7 +400,13 @@ impl RetailGl {
         Some(ret)
     }
 
-    fn matrix_op<M: Memory>(&mut self, mem: &mut GuestMem<M>, op: MatrixOp, regs: [u32; 4], sp: u32) {
+    fn matrix_op<M: Memory>(
+        &mut self,
+        mem: &mut GuestMem<M>,
+        op: MatrixOp,
+        regs: [u32; 4],
+        sp: u32,
+    ) {
         let rd = |m: &mut GuestMem<M>, base: u32| -> [f32; 16] {
             let mut v = [0f32; 16];
             for (i, o) in v.iter_mut().enumerate() {
@@ -473,7 +490,14 @@ impl RetailGl {
 
     /// Decode a `GL_PALETTE8_*_OES` image for the bound texture. The palette
     /// entry size sets both the colour decode and where the indices start.
-    fn upload_paletted<M: Memory>(&mut self, mem: &mut GuestMem<M>, w: usize, h: usize, data: u32, ifmt: u32) {
+    fn upload_paletted<M: Memory>(
+        &mut self,
+        mem: &mut GuestMem<M>,
+        w: usize,
+        h: usize,
+        data: u32,
+        ifmt: u32,
+    ) {
         if w == 0 || h == 0 || w > 2048 || h > 2048 {
             return;
         }
@@ -490,12 +514,22 @@ impl RetailGl {
                     (2, 0x8b97) | (2, 0x8b92) => {
                         let v = mem.read16(a);
                         let (r, g, b) = ((v >> 11) & 0x1f, (v >> 5) & 0x3f, v & 0x1f);
-                        [((r * 255 + 15) / 31) as u8, ((g * 255 + 31) / 63) as u8, ((b * 255 + 15) / 31) as u8, 0xff]
+                        [
+                            ((r * 255 + 15) / 31) as u8,
+                            ((g * 255 + 31) / 63) as u8,
+                            ((b * 255 + 15) / 31) as u8,
+                            0xff,
+                        ]
                     }
                     (2, 0x8b98) | (2, 0x8b93) => {
                         let v = mem.read16(a);
                         let n = |x: u16| ((x * 255 + 7) / 15) as u8;
-                        [n((v >> 12) & 0xf), n((v >> 8) & 0xf), n((v >> 4) & 0xf), n(v & 0xf)]
+                        [
+                            n((v >> 12) & 0xf),
+                            n((v >> 8) & 0xf),
+                            n((v >> 4) & 0xf),
+                            n(v & 0xf),
+                        ]
                     }
                     (2, _) => {
                         let v = mem.read16(a);
@@ -503,7 +537,12 @@ impl RetailGl {
                         let n = |x: u16| ((x * 255 + 15) / 31) as u8;
                         [n(r), n(g), n(b), if v & 1 != 0 { 0xff } else { 0 }]
                     }
-                    _ => [mem.read8(a), mem.read8(a + 1), mem.read8(a + 2), mem.read8(a + 3)],
+                    _ => [
+                        mem.read8(a),
+                        mem.read8(a + 1),
+                        mem.read8(a + 2),
+                        mem.read8(a + 3),
+                    ],
                 }
             })
             .collect();
@@ -512,7 +551,15 @@ impl RetailGl {
         for i in 0..w * h {
             rgba.extend_from_slice(&palette[mem.read8(base + i as u32) as usize]);
         }
-        self.textures.insert(self.bound_texture, Texture { w, h, rgba, alpha_only: false });
+        self.textures.insert(
+            self.bound_texture,
+            Texture {
+                w,
+                h,
+                rgba,
+                alpha_only: false,
+            },
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -531,7 +578,9 @@ impl RetailGl {
             return;
         }
         let name = self.bound_texture;
-        let Some(dst) = self.textures.get(&name).map(|t| (t.w, t.h)) else { return };
+        let Some(dst) = self.textures.get(&name).map(|t| (t.w, t.h)) else {
+            return;
+        };
         const SCRATCH: u32 = u32::MAX;
         self.bound_texture = SCRATCH;
         self.upload_plain(mem, w, h, format, ty, data);
@@ -566,13 +615,34 @@ impl RetailGl {
                     continue;
                 }
                 let o = ((sy as usize) * FB_WIDTH + sx as usize) * 3;
-                rgba.extend_from_slice(&[self.framebuffer[o], self.framebuffer[o + 1], self.framebuffer[o + 2], 0xff]);
+                rgba.extend_from_slice(&[
+                    self.framebuffer[o],
+                    self.framebuffer[o + 1],
+                    self.framebuffer[o + 2],
+                    0xff,
+                ]);
             }
         }
-        self.textures.insert(self.bound_texture, Texture { w, h, rgba, alpha_only: false });
+        self.textures.insert(
+            self.bound_texture,
+            Texture {
+                w,
+                h,
+                rgba,
+                alpha_only: false,
+            },
+        );
     }
 
-    fn upload_plain<M: Memory>(&mut self, mem: &mut GuestMem<M>, w: usize, h: usize, format: u32, ty: u32, data: u32) {
+    fn upload_plain<M: Memory>(
+        &mut self,
+        mem: &mut GuestMem<M>,
+        w: usize,
+        h: usize,
+        format: u32,
+        ty: u32,
+        data: u32,
+    ) {
         const GL_ALPHA: u32 = 0x1906;
         const GL_LUMINANCE: u32 = 0x1909;
         const GL_LUMINANCE_ALPHA: u32 = 0x190a;
@@ -582,7 +652,28 @@ impl RetailGl {
         const GL_UNSIGNED_SHORT_4_4_4_4: u32 = 0x8033;
         const GL_UNSIGNED_SHORT_5_5_5_1: u32 = 0x8034;
         const GL_UNSIGNED_SHORT_5_6_5: u32 = 0x8363;
-        if w == 0 || h == 0 || w > 2048 || h > 2048 || data == 0 {
+        if w == 0 || h == 0 || w > 2048 || h > 2048 {
+            return;
+        }
+        if self.trace {
+            eprintln!(
+                "GLTRACE upload tex={} {}x{} format={:#06x} type={:#06x} data={:#x}",
+                self.bound_texture, w, h, format, ty, data
+            );
+        }
+        // A null pointer allocates the texture for later glTexSubImage2D
+        // calls (musika builds its font and panels this way).
+        if data == 0 {
+            let rgba = vec![0; w * h * 4];
+            self.textures.insert(
+                self.bound_texture,
+                Texture {
+                    w,
+                    h,
+                    rgba,
+                    alpha_only: format == GL_ALPHA,
+                },
+            );
             return;
         }
         let mut rgba = Vec::with_capacity(w * h * 4);
@@ -590,13 +681,23 @@ impl RetailGl {
             (GL_RGB, GL_UNSIGNED_BYTE) => {
                 for i in 0..w * h {
                     let a = data + (i * 3) as u32;
-                    rgba.extend_from_slice(&[mem.read8(a), mem.read8(a + 1), mem.read8(a + 2), 0xff]);
+                    rgba.extend_from_slice(&[
+                        mem.read8(a),
+                        mem.read8(a + 1),
+                        mem.read8(a + 2),
+                        0xff,
+                    ]);
                 }
             }
             (GL_RGBA, GL_UNSIGNED_BYTE) => {
                 for i in 0..w * h {
                     let a = data + (i * 4) as u32;
-                    rgba.extend_from_slice(&[mem.read8(a), mem.read8(a + 1), mem.read8(a + 2), mem.read8(a + 3)]);
+                    rgba.extend_from_slice(&[
+                        mem.read8(a),
+                        mem.read8(a + 1),
+                        mem.read8(a + 2),
+                        mem.read8(a + 3),
+                    ]);
                 }
             }
             (GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE) => {
@@ -646,24 +747,51 @@ impl RetailGl {
                 for i in 0..w * h {
                     let p = mem.read16(data + (i * 2) as u32) as u32;
                     let (r, g, b, a) = ((p >> 12) & 0xf, (p >> 8) & 0xf, (p >> 4) & 0xf, p & 0xf);
-                    rgba.extend_from_slice(&[(r * 17) as u8, (g * 17) as u8, (b * 17) as u8, (a * 17) as u8]);
+                    rgba.extend_from_slice(&[
+                        (r * 17) as u8,
+                        (g * 17) as u8,
+                        (b * 17) as u8,
+                        (a * 17) as u8,
+                    ]);
                 }
             }
             _ => {
+                if self.trace {
+                    eprintln!(
+                        "GLTRACE upload unhandled {}x{} format={:#06x} type={:#06x}",
+                        w, h, format, ty
+                    );
+                }
                 debug!(target: "EAPP_GL", "retail texImage2D {}x{} unhandled format={:#06x} type={:#06x}", w, h, format, ty);
                 return;
             }
         }
         let alpha_only = format == GL_ALPHA;
-        self.textures.insert(self.bound_texture, Texture { w, h, rgba, alpha_only });
+        self.textures.insert(
+            self.bound_texture,
+            Texture {
+                w,
+                h,
+                rgba,
+                alpha_only,
+            },
+        );
     }
 
     /// One attribute component, in pixels. A stride of 0 means tightly packed.
-    fn attr<M: Memory>(&self, mem: &mut GuestMem<M>, index: usize, vertex: u32, comp: usize) -> f32 {
+    fn attr<M: Memory>(
+        &self,
+        mem: &mut GuestMem<M>,
+        index: usize,
+        vertex: u32,
+        comp: usize,
+    ) -> f32 {
         if !self.attr_enabled[index] {
             return 0.0;
         }
-        let Some(a) = self.arrays[index].as_ref() else { return 0.0 };
+        let Some(a) = self.arrays[index].as_ref() else {
+            return 0.0;
+        };
         if comp >= a.size {
             return 0.0;
         }
@@ -677,7 +805,11 @@ impl RetailGl {
             GL_SHORT | GL_UNSIGNED_SHORT => 2,
             _ => 4,
         };
-        let stride = if a.stride == 0 { a.size * width } else { a.stride };
+        let stride = if a.stride == 0 {
+            a.size * width
+        } else {
+            a.stride
+        };
         let addr = a.ptr + vertex * stride as u32 + (comp * width) as u32;
         match a.ty {
             GL_BYTE => mem.read8(addr) as i8 as f32,
@@ -690,7 +822,9 @@ impl RetailGl {
     }
 
     fn transforming(&self) -> bool {
-        const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        const IDENTITY: [f32; 16] = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
         self.mvp.is_some_and(|m| m != IDENTITY)
     }
 
@@ -707,7 +841,10 @@ impl RetailGl {
             *out = (0..4).map(|c| m[c * 4 + r] * v[c]).sum();
         }
         let iw = if o[3].abs() > 1e-6 { 1.0 / o[3] } else { 1.0 };
-        ((o[0] * iw + 1.0) * 0.5 * FB_WIDTH as f32, (o[1] * iw + 1.0) * 0.5 * FB_HEIGHT as f32)
+        (
+            (o[0] * iw + 1.0) * 0.5 * FB_WIDTH as f32,
+            (o[1] * iw + 1.0) * 0.5 * FB_HEIGHT as f32,
+        )
     }
 
     fn has_attr(&self, index: usize) -> bool {
@@ -722,7 +859,14 @@ impl RetailGl {
         self.draw_indexed(mem, mode, &idx);
     }
 
-    fn draw_elements<M: Memory>(&mut self, mem: &mut GuestMem<M>, mode: u32, count: u32, ty: u32, ptr: u32) {
+    fn draw_elements<M: Memory>(
+        &mut self,
+        mem: &mut GuestMem<M>,
+        mode: u32,
+        count: u32,
+        ty: u32,
+        ptr: u32,
+    ) {
         if !(3..=65536).contains(&count) || ptr == 0 {
             return;
         }
@@ -752,22 +896,49 @@ impl RetailGl {
             .map(|&n| {
                 let (rgb, a) = if attr1_is_colour {
                     (
-                        [self.attr(mem, 1, n, 0), self.attr(mem, 1, n, 1), self.attr(mem, 1, n, 2)],
+                        [
+                            self.attr(mem, 1, n, 0),
+                            self.attr(mem, 1, n, 1),
+                            self.attr(mem, 1, n, 2),
+                        ],
                         self.attr(mem, 1, n, 3),
                     )
                 } else if has_colour {
-                    ([self.attr(mem, 2, n, 0), self.attr(mem, 2, n, 1), self.attr(mem, 2, n, 2)], 1.0)
+                    (
+                        [
+                            self.attr(mem, 2, n, 0),
+                            self.attr(mem, 2, n, 1),
+                            self.attr(mem, 2, n, 2),
+                        ],
+                        1.0,
+                    )
                 } else {
                     ([1.0, 1.0, 1.0], 1.0)
                 };
-                let (ax, ay, az) = (self.attr(mem, 0, n, 0), self.attr(mem, 0, n, 1), self.attr(mem, 0, n, 2));
-                let aw = if pos_size >= 4 { self.attr(mem, 0, n, 3) } else { 1.0 };
+                let (ax, ay, az) = (
+                    self.attr(mem, 0, n, 0),
+                    self.attr(mem, 0, n, 1),
+                    self.attr(mem, 0, n, 2),
+                );
+                let aw = if pos_size >= 4 {
+                    self.attr(mem, 0, n, 3)
+                } else {
+                    1.0
+                };
                 let (vx, vy) = self.project(ax, ay, az, aw);
-                Vertex { x: vx, y: vy, u: self.attr(mem, 1, n, 0), w: self.attr(mem, 1, n, 1), rgb, a }
+                Vertex {
+                    x: vx,
+                    y: vy,
+                    u: self.attr(mem, 1, n, 0),
+                    w: self.attr(mem, 1, n, 1),
+                    rgb,
+                    a,
+                }
             })
             .collect();
-        let textured =
-            self.has_attr(1) && !attr1_is_colour && self.textures.contains_key(&self.bound_texture_u0);
+        let textured = self.has_attr(1)
+            && !attr1_is_colour
+            && self.textures.contains_key(&self.bound_texture_u0);
 
         // Mode 7 is Apple's quad list: independent groups of four.
         const GL_TRIANGLE_STRIP: u32 = 5;
@@ -791,20 +962,70 @@ impl RetailGl {
         // A 1:1 blit samples the nearest texel; scaled draws filter bilinearly.
         let one_to_one = textured && {
             let ext = |f: fn(&Vertex) -> f32| {
-                let (lo, hi) = v.iter().map(f).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+                let (lo, hi) = v
+                    .iter()
+                    .map(f)
+                    .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
                 hi - lo
             };
             let (pw, ph) = (ext(|p| p.x), ext(|p| p.y));
             let (uw, vh) = (ext(|p| p.u), ext(|p| p.w));
             pw > 0.5 && ph > 0.5 && (uw / pw - 1.0).abs() < 0.02 && (vh / ph - 1.0).abs() < 0.02
         };
+        if self.trace {
+            let (lo_x, hi_x) = v
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            let (lo_y, hi_y) = v
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+            let tex = self
+                .textures
+                .get(&self.bound_texture_u0)
+                .map(|t| (t.w, t.h, t.alpha_only));
+            eprintln!(
+                "GLTRACE f={} d={} mode={} n={} box=({:.0},{:.0})-({:.0},{:.0}) tex={}:{:?} attr1col={} col2={} rgb0={:?} a0={:.2} reg={:?} pipe={} uv0=({:.1},{:.1}) u0={} u1={} known={:?}",
+                self.frames_presented,
+                self.draws_this_frame,
+                mode,
+                count,
+                lo_x,
+                lo_y,
+                hi_x,
+                hi_y,
+                if textured { self.bound_texture_u0 as i64 } else { -1 },
+                tex,
+                attr1_is_colour,
+                has_colour,
+                v[0].rgb,
+                v[0].a,
+                self.modulate,
+                self.pipeline,
+                v[0].u,
+                v[0].w,
+                self.bound_texture_u0,
+                self.bound_texture_u1,
+                {
+                    let mut k: Vec<_> = self.textures.keys().copied().collect();
+                    k.sort();
+                    k
+                }
+            );
+        }
         for t in tris {
             self.fill_triangle(&v[t[0]], &v[t[1]], &v[t[2]], textured, one_to_one);
         }
         self.draws_this_frame += 1;
     }
 
-    fn fill_triangle(&mut self, a: &Vertex, b: &Vertex, c: &Vertex, textured: bool, one_to_one: bool) {
+    fn fill_triangle(
+        &mut self,
+        a: &Vertex,
+        b: &Vertex,
+        c: &Vertex,
+        textured: bool,
+        one_to_one: bool,
+    ) {
         let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
         if area.abs() < 1e-6 {
             return;
@@ -827,7 +1048,9 @@ impl RetailGl {
                 if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 || px >= FB_WIDTH || py >= FB_HEIGHT {
                     continue;
                 }
-                let lerp = |i: usize| ((w0 * a.rgb[i] + w1 * b.rgb[i] + w2 * c.rgb[i]).clamp(0.0, 1.0) * 255.0) as u8;
+                let lerp = |i: usize| {
+                    ((w0 * a.rgb[i] + w1 * b.rgb[i] + w2 * c.rgb[i]).clamp(0.0, 1.0) * 255.0) as u8
+                };
                 let mut rgb = [lerp(0), lerp(1), lerp(2)];
                 let mut tex_alpha_only = false;
                 let mut alpha: u8 = if textured {
@@ -853,7 +1076,10 @@ impl RetailGl {
                     let at = |x: usize, y: usize| (y * t.w + x) * 4;
                     let (p00, p10, p01, p11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
                     let (dx, dy) = if one_to_one {
-                        (if dx >= 0.5 { 1.0 } else { 0.0 }, if dy >= 0.5 { 1.0 } else { 0.0 })
+                        (
+                            if dx >= 0.5 { 1.0 } else { 0.0 },
+                            if dy >= 0.5 { 1.0 } else { 0.0 },
+                        )
                     } else {
                         (dx, dy)
                     };
@@ -901,7 +1127,9 @@ impl RetailGl {
                 }
                 // The register is the ink of an alpha-only texture when no
                 // colour array supplies one (SAT Prep's black question text).
-                if self.modulate != [1.0; 4] && (!self.no_modulate || (tex_alpha_only && !colour_array)) {
+                if self.modulate != [1.0; 4]
+                    && (!self.no_modulate || (tex_alpha_only && !colour_array))
+                {
                     for (v, m) in rgb.iter_mut().zip(&self.modulate) {
                         *v = (*v as f32 * m).round().clamp(0.0, 255.0) as u8;
                     }
