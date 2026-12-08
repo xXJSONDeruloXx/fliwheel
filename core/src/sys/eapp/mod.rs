@@ -75,25 +75,50 @@ const LEGACY_SAVE_DIR: &str = ".clicky-saves";
 /// Read a fliwheel runtime option by its suffix. New callers use the
 /// `FLIWHEEL_` namespace; the old `CLICKY_` spelling remains a deliberate,
 /// centralized compatibility alias for existing experiments and scripts.
+thread_local! {
+    /// The process environment does not change while a title runs, and the
+    /// interpreter consults it from per-instruction and per-import paths.
+    /// On Windows each lookup is a locked, UTF-16 converting OS call, which
+    /// measured at 18% of all emulation time before this cache.
+    static ENV_CACHE: std::cell::RefCell<HashMap<String, Option<std::ffi::OsString>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn env_os(name: &str) -> Option<std::ffi::OsString> {
+    ENV_CACHE.with(|cache| {
+        if let Some(value) = cache.borrow().get(name) {
+            return value.clone();
+        }
+        let value = std::env::var_os(name);
+        cache.borrow_mut().insert(name.to_string(), value.clone());
+        value
+    })
+}
+
+fn env_var(name: &str) -> Result<String, std::env::VarError> {
+    match env_os(name) {
+        Some(value) => value.into_string().map_err(std::env::VarError::NotUnicode),
+        None => Err(std::env::VarError::NotPresent),
+    }
+}
+
 fn fliwheel_var_os(suffix: &str) -> Option<std::ffi::OsString> {
     let current = format!("FLIWHEEL_{}", suffix);
     let legacy = format!("{}{}", LEGACY_ENV_PREFIX, suffix);
-    std::env::var_os(current).or_else(|| std::env::var_os(legacy))
+    env_os(&current).or_else(|| env_os(&legacy))
 }
 
 fn fliwheel_var(suffix: &str) -> Result<String, std::env::VarError> {
     let current = format!("FLIWHEEL_{}", suffix);
-    match std::env::var(current) {
+    match env_var(&current) {
         Ok(value) => Ok(value),
-        Err(std::env::VarError::NotPresent) => {
-            std::env::var(format!("{}{}", LEGACY_ENV_PREFIX, suffix))
-        }
+        Err(std::env::VarError::NotPresent) => env_var(&format!("{}{}", LEGACY_ENV_PREFIX, suffix)),
         Err(error) => Err(error),
     }
 }
 
 fn env_bool_or_default(name: &str, default: bool) -> bool {
-    std::env::var(name)
+    env_var(name)
         .map(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(default)
 }
@@ -2056,12 +2081,7 @@ impl Eapp {
         // Bootstrap preallocates work-RAM scratch structures for both cases.
         // This is intentionally gated by bundle id and exact PC/range so
         // working titles cannot observe it.
-        if self
-            .metadata
-            .bundle_dir
-            .to_str()
-            .map_or(false, |p| p.contains("12345"))
-        {
+        if self.metadata.title == "12345" {
             if pc == 0x1801_4d54u32 || pc == 0x1801_1290u32 {
                 let mode = self.cpu.mode();
                 let current_r0 = self.cpu.reg_get(mode, 0);
@@ -2151,13 +2171,9 @@ impl Eapp {
         // completion request/owner that reaches the game's callback trampoline
         // at 0x1802fcc4 before the known null-owner fatal at 0x1802fd00.
         // Disabled by default; enable with EAPP_TEXAS_TRACE=1.
-        if std::env::var_os("EAPP_TEXAS_TRACE").is_some()
-            && self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("33333"))
-            && (pc == 0x1802_fcc4u32 || pc == 0x1802_fcf0u32 || pc == 0x1802_fd00u32)
+        if (pc == 0x1802_fcc4u32 || pc == 0x1802_fcf0u32 || pc == 0x1802_fd00u32)
+            && self.metadata.title == "33333"
+            && env_os("EAPP_TEXAS_TRACE").is_some()
         {
             let mode = self.cpu.mode();
             let r0 = self.cpu.reg_get(mode, 0);
@@ -2244,7 +2260,7 @@ impl Eapp {
         // Older RE (iter 20): downstream PC-hook injection retained for direct
         // comparison. Prefer `FLIWHEEL_EAPP_HOST_EVENT_FLAGS=0x18` now because it
         // uses the guest's real `0x50b0 -> 0x5aa4` event-copy path.
-        if fliwheel_var_os("EAPP_AUDIO_SLOT_BIT").is_some() && pc == 0x1801_b630u32 {
+        if pc == 0x1801_b630u32 && fliwheel_var_os("EAPP_AUDIO_SLOT_BIT").is_some() {
             let bit: u32 = fliwheel_var("EAPP_AUDIO_SLOT_BIT_VAL")
                 .ok()
                 .and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok())
@@ -2256,7 +2272,7 @@ impl Eapp {
         // 0x180083b4, after the `cmp r3,#0; bxeq lr` guard). r0=text_obj,
         // r3=ptr to time value, *r3 = the time value (signed). Confirms
         // whether the garbage chars (' .) come from a negative *r3.
-        if texgen_verbose_enabled() && pc == TEXT_FORMAT_TIME_ENTRY_PC {
+        if pc == TEXT_FORMAT_TIME_ENTRY_PC && texgen_verbose_enabled() {
             let mode = self.cpu.mode();
             let text_obj = self.cpu.reg_get(mode, 0);
             let time_ptr = self.cpu.reg_get(mode, 3);
@@ -7726,7 +7742,7 @@ impl Eapp {
                     source.host_path = self.holdem_sfx_paths.get(args[2] as usize).cloned();
                     if let (Some(host_path), true) = (
                         source.host_path.as_ref(),
-                        std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some(),
+                        env_os("EAPP_AUDIO_EVENT_TRACE").is_some(),
                     ) {
                         info!(
                             target: "EAPP_AUDIO",
@@ -7758,7 +7774,7 @@ impl Eapp {
                             .remove(position)
                             .expect("audio Ms. PAC-MAN pending path position");
                         source.host_path = Some(host_path.clone());
-                        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+                        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
                             let resource_index = source.table_base;
                             info!(
                                 target: "EAPP_AUDIO",
@@ -7805,7 +7821,7 @@ impl Eapp {
                     (self.audio_handles.get_mut(&args[0]), host_path)
                 {
                     source.host_path = Some(host_path.clone());
-                    if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+                    if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
                         info!(
                             target: "EAPP_AUDIO",
                             "AudioSourceMap Vortex handle={:#010x} bank={} path={}",
@@ -8193,7 +8209,7 @@ impl Eapp {
             let texas_complete = is_texas
                 && env_bool_or_default("EAPP_TEXAS_ASYNC1_COMPLETE", true);
             let sudoku_complete = is_sudoku
-                && std::env::var("EAPP_SUDOKU_ASYNC1_COMPLETE")
+                && env_var("EAPP_SUDOKU_ASYNC1_COMPLETE")
                     .map(|v| v == "1" || v == "true")
                     .unwrap_or(false);
             let sims_complete = is_sims
@@ -8343,11 +8359,11 @@ impl Eapp {
                 );
             }
             if sudoku_complete && owner != 0 && owner_internal_cb != 0 {
-                let status = std::env::var("EAPP_SUDOKU_ASYNC1_STATUS")
+                let status = env_var("EAPP_SUDOKU_ASYNC1_STATUS")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(0);
-                let byte_count = std::env::var("EAPP_SUDOKU_ASYNC1_BYTES")
+                let byte_count = env_var("EAPP_SUDOKU_ASYNC1_BYTES")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(0);
@@ -8459,11 +8475,11 @@ impl Eapp {
                 // request object, transitions request+4, and forwards
                 // (request, status, byte-count, context) to Hold'em's
                 // 0x180054fc callback.
-                let status = std::env::var("EAPP_TEXAS_ASYNC1_STATUS")
+                let status = env_var("EAPP_TEXAS_ASYNC1_STATUS")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(0);
-                let byte_count = std::env::var("EAPP_TEXAS_ASYNC1_BYTES")
+                let byte_count = env_var("EAPP_TEXAS_ASYNC1_BYTES")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(0);
@@ -8552,7 +8568,7 @@ impl Eapp {
             let texas_complete = is_texas
                 && env_bool_or_default("EAPP_TEXAS_ASYNC2_COMPLETE", true);
             let sudoku_complete = is_sudoku
-                && std::env::var("EAPP_SUDOKU_ASYNC2_COMPLETE")
+                && env_var("EAPP_SUDOKU_ASYNC2_COMPLETE")
                     .map(|v| v == "1" || v == "true")
                     .unwrap_or(false);
             let sims_complete = is_sims
@@ -9138,7 +9154,7 @@ impl Eapp {
                 let texas_complete = is_texas
                     && env_bool_or_default("EAPP_TEXAS_ASYNC0_COMPLETE", true);
                 let sudoku_complete = is_sudoku
-                    && std::env::var("EAPP_SUDOKU_ASYNC0_COMPLETE")
+                    && env_var("EAPP_SUDOKU_ASYNC0_COMPLETE")
                         .map(|v| v == "1" || v == "true")
                         .unwrap_or(false);
                 let sims_complete = is_sims
@@ -9465,7 +9481,7 @@ impl Eapp {
                             p.contains(SAVE_DIR) || p.contains(LEGACY_SAVE_DIR)
                         });
                         let status = if texas_complete && texas_missing_save {
-                            std::env::var("EAPP_TEXAS_ASYNC0_STATUS")
+                            env_var("EAPP_TEXAS_ASYNC0_STATUS")
                                 .ok()
                                 .and_then(|v| v.parse::<u32>().ok())
                                 .unwrap_or(1)
@@ -9747,7 +9763,7 @@ impl Eapp {
                                         .map(|v| v == "1" || v == "true")
                                         .unwrap_or(false);
                                 let texas_complete = is_texas
-                                    && std::env::var("EAPP_TEXAS_ASYNC3_COMPLETE")
+                                    && env_var("EAPP_TEXAS_ASYNC3_COMPLETE")
                                         .map(|v| v == "1" || v == "true")
                                         .unwrap_or(false);
                                 // PopCap's resource table derives the final
@@ -9793,7 +9809,7 @@ impl Eapp {
                                         .map_or(false, |name| name == "rserver.bin");
                                 if complete {
                                     let status = if texas_complete {
-                                        std::env::var("EAPP_TEXAS_ASYNC3_STATUS")
+                                        env_var("EAPP_TEXAS_ASYNC3_STATUS")
                                             .ok()
                                             .and_then(|v| v.parse::<u32>().ok())
                                             .unwrap_or(0)
@@ -10952,7 +10968,7 @@ impl Eapp {
             }
             queue.push_back(event);
         }
-        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "AudioEvent frame={} type={} index={} path={}",
@@ -11011,7 +11027,7 @@ impl Eapp {
             .or_insert_with(|| host_path.to_path_buf())
             .as_path()
             == host_path
-            && std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some()
+            && env_os("EAPP_AUDIO_EVENT_TRACE").is_some()
         {
             info!(
                 target: "EAPP_AUDIO",
@@ -11092,7 +11108,7 @@ impl Eapp {
             }
         }
         self.vortex_sfx_paths = paths;
-        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "Vortex SFX bank extracted chunks={} output={}",
@@ -11167,7 +11183,7 @@ impl Eapp {
             }
         }
         self.holdem_sfx_paths = paths;
-        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "Hold'em sound blob extracted chunks={} output={}",
@@ -11209,7 +11225,7 @@ impl Eapp {
             return;
         };
         source.host_path = Some(host_path.to_path_buf());
-        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "AudioSourceMap handle={:#010x} type={} slot={} path={}",
@@ -11237,7 +11253,7 @@ impl Eapp {
             return;
         };
         source.host_path = Some(host_path.to_path_buf());
-        if std::env::var_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
+        if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
                 "AudioSourceMap handle={:#010x} type={} slot={} path={}",
@@ -11291,7 +11307,7 @@ impl Eapp {
             *hit = hit.wrapping_add(1);
             *hit
         };
-        let limit = std::env::var_os("EAPP_STRING_TRACE_LIMIT")
+        let limit = env_os("EAPP_STRING_TRACE_LIMIT")
             .and_then(|v| v.to_string_lossy().parse::<u32>().ok())
             .unwrap_or(24);
         if hit_count > limit {
@@ -12494,7 +12510,7 @@ fn texgen_verbose_enabled() -> bool {
 }
 
 fn string_trace_enabled() -> bool {
-    std::env::var_os("EAPP_STRING_TRACE")
+    env_os("EAPP_STRING_TRACE")
         .map(|v| v.to_string_lossy() == "1")
         .unwrap_or(false)
 }

@@ -676,6 +676,10 @@ pub fn rasterize_triangle_tinted_with_vertex_colors(
     let tl12 = is_top_left(v[1].0, v[1].1, v[2].0, v[2].1);
     let tl20 = is_top_left(v[2].0, v[2].1, v[0].0, v[0].1);
 
+    // Both are per-triangle invariants; evaluating them per pixel was the
+    // single largest cost in a frame (profiled on Mini Golf).
+    let inv_area = 1.0 / area;
+    let nearest = one_to_one_mapping(&v);
     let mut coverage = 0u64;
     for y in min_y..=max_y {
         for x in min_x..=max_x {
@@ -690,13 +694,12 @@ pub fn rasterize_triangle_tinted_with_vertex_colors(
             if !inside {
                 continue;
             }
-            let inv_area = 1.0 / area;
             let w0 = e0 * inv_area;
             let w1 = e1 * inv_area;
             let w2 = e2 * inv_area;
             let u = v[0].2 * w0 + v[1].2 * w1 + v[2].2 * w2;
             let vv = v[0].3 * w0 + v[1].3 * w1 + v[2].3 * w2;
-            let sample = if one_to_one_mapping(&v) {
+            let sample = if nearest {
                 sample_nearest(tex, u, vv)
             } else {
                 sample_bilinear_premultiplied(tex, u, vv)
