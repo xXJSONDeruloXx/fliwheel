@@ -2541,7 +2541,14 @@ impl Eapp {
         // API-faithful renderer draws correctly.
         // Mini Golf: live GL drew the course layer upside down under an
         // upright HUD, so the golfer stood on a mirrored hole.
-        matches!(self.metadata.title.as_str(), "77777" | "1500C" | "1500E" | "1B200" | "88888")
+        matches!(
+            self.metadata.title.as_str(),
+            "77777" | "1500C" | "1500E" | "1B200" | "88888"
+                // Equal to live GL on the measured screens, and the API-faithful
+                // path: Sudoku, Royal Solitaire, musika (intro animation only
+                // renders here), SAT Prep and iQuiz.
+                | "50513" | "50514" | "1C300" | "11050" | "11051" | "11052" | "11002"
+        )
     }
 
     fn retail_gl_wanted(&self) -> bool {
