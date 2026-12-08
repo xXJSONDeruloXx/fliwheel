@@ -133,11 +133,13 @@ pub(super) struct ControlState {
     pub wheel: Vec<(f32, u64)>,
     /// (guest frame to reach, reply)
     pub waiters: Vec<(u64, Sender<String>)>,
+    /// Advance the guest only while a `wait` is pending.
+    pub lockstep: bool,
 }
 
 impl ControlState {
-    pub fn new(rx: Receiver<ControlRequest>) -> Self {
-        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new() }
+    pub fn new(rx: Receiver<ControlRequest>, lockstep: bool) -> Self {
+        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep }
     }
 }
 

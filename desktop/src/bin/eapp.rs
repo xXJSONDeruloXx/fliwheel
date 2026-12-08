@@ -333,10 +333,18 @@ fn main() -> DynResult<()> {
         .clone()
         .or_else(|| std::env::var("FLIWHEEL_CONTROL").ok())
     {
+        // Headless control runs in lockstep (the guest advances only during a
+        // `wait`), headed ones run freely for a person at the keyboard.
+        // FLIWHEEL_CONTROL_LOCKSTEP=0/1 overrides.
+        let lockstep = match std::env::var("FLIWHEEL_CONTROL_LOCKSTEP").as_deref() {
+            Ok("0") => false,
+            Ok("1") => true,
+            _ => args.headless,
+        };
         system
-            .enable_control(&addr)
+            .enable_control(&addr, lockstep)
             .map_err(|e| format!("control channel {}: {}", addr, e))?;
-        eprintln!("control channel listening on {}", addr);
+        eprintln!("control channel listening on {} (lockstep={})", addr, lockstep);
     }
     if let Ok(spec) = std::env::var("EAPP_GL_TRACE") {
         if let Some((s, e)) = spec.split_once('-') {

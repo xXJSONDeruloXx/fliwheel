@@ -63,6 +63,7 @@ target/release/fliwheel-ctl quit
 Commands: `frame`, `press KEY [FRAMES]` (`action`, `menu`, `up`, `down`,
 `left`, `right`), `wheel DELTA [FRAMES]`, `wait FRAMES`, `shot PATH`
 (`.png` or `.ppm`), `release`, `quit`. It works headed and `--headless`.
+Headless control runs are lockstep: the guest only advances during a `wait`, so an agent can inspect and act between frames (`FLIWHEEL_CONTROL_LOCKSTEP=0` runs freely).
 Headed play is paced to 30 guest frames per second (`FLIWHEEL_FPS`, 0 for
 unthrottled); headless runs are not paced.
 

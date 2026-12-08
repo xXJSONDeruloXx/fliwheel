@@ -7259,9 +7259,10 @@ impl Eapp {
 
     /// Serve the agent-native control channel on `addr` (e.g.
     /// `127.0.0.1:7777`). Commands are applied at guest frame boundaries.
-    pub fn enable_control(&mut self, addr: &str) -> std::io::Result<()> {
+    /// With `lockstep`, the guest advances only while a `wait` is pending.
+    pub fn enable_control(&mut self, addr: &str, lockstep: bool) -> std::io::Result<()> {
         let rx = control::spawn(addr)?;
-        self.control = Some(control::ControlState::new(rx));
+        self.control = Some(control::ControlState::new(rx, lockstep));
         info!(target: "EAPP", "control channel listening on {}", addr);
         Ok(())
     }
@@ -7305,6 +7306,25 @@ impl Eapp {
         }
         ctl.waiters = still;
         for req in requests {
+            self.handle_control_request(req);
+        }
+        // Lockstep: with no `wait` pending the guest does not advance, so an
+        // agent can look, think and act without the game running on.
+        loop {
+            let Some(ctl) = self.control.as_mut() else { return };
+            if !ctl.lockstep || !ctl.waiters.is_empty() || self.halted {
+                return;
+            }
+            match ctl.rx.recv() {
+                Ok(req) => self.handle_control_request(req),
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn handle_control_request(&mut self, req: control::ControlRequest) {
+        let frame = self.frame_counter;
+        {
             let reply = match req.cmd {
                 control::ControlCmd::Frame => format!("frame {}", frame),
                 control::ControlCmd::Press { key, frames } => {
@@ -7318,9 +7338,13 @@ impl Eapp {
                     format!("ok frame {} until {}", frame, frame + frames)
                 }
                 control::ControlCmd::Wait { frames } => {
+                    if frames == 0 {
+                        let _ = req.reply.send(format!("frame {}", frame));
+                        return;
+                    }
                     let ctl = self.control.as_mut().unwrap();
                     ctl.waiters.push((frame + frames, req.reply));
-                    continue;
+                    return;
                 }
                 control::ControlCmd::Shot { path } => {
                     let pixels = self.render_state.lock().unwrap().clone();
