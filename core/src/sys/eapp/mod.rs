@@ -17,6 +17,7 @@ mod gl_decode;
 mod gl_trace;
 mod live_gl;
 mod rasterizer;
+mod retail_gl;
 mod retail_io;
 mod usse;
 pub use gl_decode::{
@@ -745,6 +746,9 @@ pub struct Eapp {
     async_file_offsets: HashMap<u32, usize>,
     /// RetailOS-faithful AsyncFileIO state; see `retail_io`.
     retail_io: retail_io::RetailAsyncIo,
+    /// API-faithful OpenGLES renderer; see `retail_gl`. `None` keeps the
+    /// live-GL inference path.
+    retail_gl: Option<retail_gl::RetailGl>,
     next_async_file_handle: u32,
     /// Synthetic handles returned by the legacy `Filesytem:0` open call.
     /// These are kept separate from direct AsyncFileIO handles because the
@@ -1144,6 +1148,7 @@ impl Eapp {
             async_open_files: HashMap::new(),
             async_file_offsets: HashMap::new(),
             retail_io: Default::default(),
+            retail_gl: None,
             next_async_file_handle: 1,
             filesystem_open_files: HashMap::new(),
             next_filesystem_handle: 1,
@@ -2506,7 +2511,70 @@ impl Eapp {
         Ok(())
     }
 
+    fn retail_gl_default(&self) -> bool {
+        // Titles whose live-GL inference is measurably wrong and which the
+        // API-faithful renderer draws correctly.
+        matches!(self.metadata.title.as_str(), "77777" | "1500C" | "1500E" | "1B200")
+    }
+
+    fn retail_gl_wanted(&self) -> bool {
+        match fliwheel_var("EAPP_GL_MODEL").as_deref() {
+            Ok("retail") => true,
+            Ok("live") => false,
+            _ => self.retail_gl_default(),
+        }
+    }
+
+    /// Publish the retail renderer's framebuffer through the same capture and
+    /// window paths the live-GL renderer uses.
+    fn retail_gl_present(&mut self) {
+        let Some(gl) = self.retail_gl.as_mut() else { return };
+        let fb = gl.framebuffer.clone();
+        let draws = std::mem::take(&mut gl.draws_this_frame);
+        let index = gl.frames_presented;
+        let mut hasher = DefaultHasher::new();
+        fb.hash(&mut hasher);
+        let hash = hasher.finish();
+        {
+            let mut frame = self.render_state.lock().unwrap();
+            for (dst, px) in frame.iter_mut().zip(fb.chunks_exact(3)) {
+                *dst = ((px[0] as u32) << 16) | ((px[1] as u32) << 8) | (px[2] as u32);
+            }
+        }
+        if let Some(lg) = self.live_gl.as_mut() {
+            lg.presented_buffer = fb
+                .chunks_exact(3)
+                .map(|p| rasterizer::Rgba8 { r: p[0], g: p[1], b: p[2], a: 255 })
+                .collect();
+            let completed = live_gl::CompletedFrame {
+                index,
+                draw_count: draws,
+                skipped_draws: 0,
+                internal_hash: hash,
+                presented_hash: hash,
+                handle_signature: Vec::new(),
+            };
+            self.capture_startup_completed_frame(&completed);
+        }
+    }
+
     fn handle_open_gl_import(&mut self, ordinal: u32, args: [u32; 4]) -> u32 {
+        if self.retail_gl.is_none() && self.retail_gl_wanted() {
+            self.retail_gl = Some(retail_gl::RetailGl::new());
+            info!(target: "EAPP_GL", "retail GL model active for {}", self.metadata.title);
+        }
+        if self.retail_gl.is_some() {
+            let sp = self.cpu.reg_get(self.cpu.mode(), reg::SP);
+            let ret = {
+                let gl = self.retail_gl.as_mut().unwrap();
+                let mut mem = retail_gl::GuestMem(&mut self.bus);
+                gl.call(&mut mem, ordinal, args, sp)
+            };
+            if ordinal == 157 {
+                self.retail_gl_present();
+            }
+            return ret.unwrap_or(0);
+        }
         // Decode likely present/swap surface handles for diagnostic purposes.
         // Observed once-per-frame ordinals: 157, 158, 165. The handle in r0
         // (e.g. 0x0003f001) is logged with any guest memory it might point at.

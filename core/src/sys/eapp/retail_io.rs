@@ -128,6 +128,9 @@ impl Eapp {
                 // completion shims stop at the splash; the retail contract
                 // reaches their menus.
                 | "50513" | "50514" | "77777"
+                // With the retail GL renderer these reach their menus;
+                // their legacy shims stopped at the title.
+                | "1500C" | "1500E" | "1B200"
         )
     }
 
