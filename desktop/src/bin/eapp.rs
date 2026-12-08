@@ -37,6 +37,11 @@ struct Args {
     /// Disable the minifb UI and run headless.
     #[structopt(long)]
     headless: bool,
+
+    /// Serve the agent control channel on ADDR (e.g. 127.0.0.1:7777); drive
+    /// it with `fliwheel-ctl`. Also read from FLIWHEEL_CONTROL.
+    #[structopt(long)]
+    control: Option<String>,
 }
 
 struct MinifbControls {
@@ -323,6 +328,16 @@ fn main() -> DynResult<()> {
     };
 
     let mut system = Eapp::from_bundle_dir(&bundle_dir)?;
+    if let Some(addr) = args
+        .control
+        .clone()
+        .or_else(|| std::env::var("FLIWHEEL_CONTROL").ok())
+    {
+        system
+            .enable_control(&addr)
+            .map_err(|e| format!("control channel {}: {}", addr, e))?;
+        eprintln!("control channel listening on {}", addr);
+    }
     if let Ok(spec) = std::env::var("EAPP_GL_TRACE") {
         if let Some((s, e)) = spec.split_once('-') {
             if let (Ok(start), Ok(end)) = (s.parse(), e.parse()) {
@@ -380,6 +395,14 @@ fn main() -> DynResult<()> {
         }
         return Ok(());
     }
+
+    // Headed play runs at the device's 30 frames per second unless
+    // FLIWHEEL_FPS says otherwise (0 = as fast as the host allows).
+    let fps = std::env::var("FLIWHEEL_FPS")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(30.0);
+    system.set_frame_rate(Some(fps));
 
     let update_fb = system.render_callback();
     let audio_events = system.audio_event_queue();

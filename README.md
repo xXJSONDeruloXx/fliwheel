@@ -47,6 +47,25 @@ FLIWHEEL_GL_PRESENT_VFLIP=1 \
 ./target/release/eapp /path/to/Games_RO/66666 --headless
 ```
 
+## Driving a running game (agent control channel)
+
+`eapp` can serve a local control socket so scripts and agents can play a game
+without synthesising host key events. Commands are applied at guest frame
+boundaries, so a press always lasts whole frames:
+
+```sh
+target/release/eapp /path/to/Games_RO/88888 --control 127.0.0.1:7777 &
+target/release/fliwheel-ctl press action 3 ; wait 60 ; shot hole1.png
+target/release/fliwheel-ctl wheel 2 10 ; frame
+target/release/fliwheel-ctl quit
+```
+
+Commands: `frame`, `press KEY [FRAMES]` (`action`, `menu`, `up`, `down`,
+`left`, `right`), `wheel DELTA [FRAMES]`, `wait FRAMES`, `shot PATH`
+(`.png` or `.ppm`), `release`, `quit`. It works headed and `--headless`.
+Headed play is paced to 30 guest frames per second (`FLIWHEEL_FPS`, 0 for
+unthrottled); headless runs are not paced.
+
 ## Working model
 
 - Decrypted game bundles and firmware stay outside the repository.

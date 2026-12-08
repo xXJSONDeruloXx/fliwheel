@@ -13,6 +13,7 @@ use armv4t_emu::{reg, Cpu, Mode as ArmMode};
 use chrono::{Datelike, Local, Timelike};
 use thiserror::Error;
 
+mod control;
 mod gl_decode;
 mod gl_trace;
 mod live_gl;
@@ -72,9 +73,6 @@ const LEGACY_ENV_PREFIX: &str = "CLICKY_";
 const SAVE_DIR: &str = ".fliwheel-saves";
 const LEGACY_SAVE_DIR: &str = ".clicky-saves";
 
-/// Read a fliwheel runtime option by its suffix. New callers use the
-/// `FLIWHEEL_` namespace; the old `CLICKY_` spelling remains a deliberate,
-/// centralized compatibility alias for existing experiments and scripts.
 thread_local! {
     /// The process environment does not change while a title runs, and the
     /// interpreter consults it from per-instruction and per-import paths.
@@ -102,6 +100,9 @@ fn env_var(name: &str) -> Result<String, std::env::VarError> {
     }
 }
 
+/// Read a fliwheel runtime option by its suffix. New callers use the
+/// `FLIWHEEL_` namespace; the old `CLICKY_` spelling remains a deliberate,
+/// centralized compatibility alias for existing experiments and scripts.
 fn fliwheel_var_os(suffix: &str) -> Option<std::ffi::OsString> {
     let current = format!("FLIWHEEL_{}", suffix);
     let legacy = format!("{}{}", LEGACY_ENV_PREFIX, suffix);
@@ -774,6 +775,11 @@ pub struct Eapp {
     /// API-faithful OpenGLES renderer; see `retail_gl`. `None` keeps the
     /// live-GL inference path.
     retail_gl: Option<retail_gl::RetailGl>,
+    /// Agent-native control channel; see `control`.
+    control: Option<control::ControlState>,
+    /// Minimum wall time per guest frame for headed play; `None` runs flat out.
+    frame_period: Option<std::time::Duration>,
+    last_frame_at: Option<Instant>,
     next_async_file_handle: u32,
     /// Synthetic handles returned by the legacy `Filesytem:0` open call.
     /// These are kept separate from direct AsyncFileIO handles because the
@@ -1174,6 +1180,9 @@ impl Eapp {
             async_file_offsets: HashMap::new(),
             retail_io: Default::default(),
             retail_gl: None,
+            control: None,
+            frame_period: None,
+            last_frame_at: None,
             next_async_file_handle: 1,
             filesystem_open_files: HashMap::new(),
             next_filesystem_handle: 1,
@@ -7239,6 +7248,122 @@ impl Eapp {
         }
     }
 
+    /// Serve the agent-native control channel on `addr` (e.g.
+    /// `127.0.0.1:7777`). Commands are applied at guest frame boundaries.
+    pub fn enable_control(&mut self, addr: &str) -> std::io::Result<()> {
+        let rx = control::spawn(addr)?;
+        self.control = Some(control::ControlState::new(rx));
+        info!(target: "EAPP", "control channel listening on {}", addr);
+        Ok(())
+    }
+
+    /// Pace guest frames to `fps` (headed play); `None` or 0 runs unthrottled.
+    pub fn set_frame_rate(&mut self, fps: Option<f64>) {
+        self.frame_period = fps
+            .filter(|f| *f > 0.0)
+            .map(|f| std::time::Duration::from_secs_f64(1.0 / f));
+    }
+
+    fn pace_frame(&mut self) {
+        let Some(period) = self.frame_period else { return };
+        if let Some(last) = self.last_frame_at {
+            let elapsed = last.elapsed();
+            if elapsed < period {
+                std::thread::sleep(period - elapsed);
+            }
+        }
+        self.last_frame_at = Some(Instant::now());
+    }
+
+    /// Drain control requests and answer frame waiters. Runs once per guest
+    /// frame, after the frame vector returns.
+    fn poll_control(&mut self) {
+        let Some(ctl) = self.control.as_mut() else { return };
+        let frame = self.frame_counter;
+        let mut requests = Vec::new();
+        while let Ok(req) = ctl.rx.try_recv() {
+            requests.push(req);
+        }
+        ctl.holds.retain(|(_, until)| *until >= frame);
+        ctl.wheel.retain(|(_, until)| *until >= frame);
+        let mut still = Vec::new();
+        for (target, reply) in ctl.waiters.drain(..) {
+            if frame >= target {
+                let _ = reply.send(format!("frame {}", frame));
+            } else {
+                still.push((target, reply));
+            }
+        }
+        ctl.waiters = still;
+        for req in requests {
+            let reply = match req.cmd {
+                control::ControlCmd::Frame => format!("frame {}", frame),
+                control::ControlCmd::Press { key, frames } => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.holds.push((key, frame + frames));
+                    format!("ok frame {} until {}", frame, frame + frames)
+                }
+                control::ControlCmd::Wheel { delta, frames } => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.wheel.push((delta, frame + frames));
+                    format!("ok frame {} until {}", frame, frame + frames)
+                }
+                control::ControlCmd::Wait { frames } => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.waiters.push((frame + frames, req.reply));
+                    continue;
+                }
+                control::ControlCmd::Shot { path } => {
+                    let pixels = self.render_state.lock().unwrap().clone();
+                    let bytes = if path.to_ascii_lowercase().ends_with(".ppm") {
+                        let mut out = format!("P6\n320 240\n255\n").into_bytes();
+                        for p in pixels.iter().take(320 * 240) {
+                            out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+                        }
+                        out
+                    } else {
+                        control::encode_png(&pixels, 320, 240)
+                    };
+                    match fs::write(&path, bytes) {
+                        Ok(()) => format!("ok frame {} {}", frame, path),
+                        Err(e) => format!("error {}", e),
+                    }
+                }
+                control::ControlCmd::Release => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.holds.clear();
+                    ctl.wheel.clear();
+                    format!("ok frame {}", frame)
+                }
+                control::ControlCmd::Quit => {
+                    self.halted = true;
+                    format!("ok frame {}", frame)
+                }
+            };
+            let _ = req.reply.send(reply);
+        }
+    }
+
+    fn apply_control_input(&self, state: &mut EappInputState, apply_wheel: bool) {
+        let Some(ctl) = self.control.as_ref() else { return };
+        for (key, _) in &ctl.holds {
+            match key.as_str() {
+                "action" | "select" => state.action = true,
+                "menu" => state.menu = true,
+                "up" => state.up = true,
+                "down" | "play" => state.down = true,
+                "left" | "prev" => state.left = true,
+                "right" | "next" => state.right = true,
+                _ => {}
+            }
+        }
+        if apply_wheel {
+            for (delta, _) in &ctl.wheel {
+                state.wheel_delta += delta;
+            }
+        }
+    }
+
     fn effective_input_state(&mut self) -> EappInputState {
         let mut live_state = self.input_state.lock().unwrap();
         let mut state = live_state.clone();
@@ -7252,6 +7377,7 @@ impl Eapp {
             self.input_script_wheel_frame = Some(self.frame_counter);
         }
         self.apply_env_input_script(&mut state, apply_script_wheel);
+        self.apply_control_input(&mut state, apply_script_wheel);
         state
     }
 
@@ -10626,6 +10752,8 @@ impl Eapp {
                         self.cpu.reg_get(self.cpu.mode(), 0)
                     );
                 }
+                self.pace_frame();
+                self.poll_control();
                 self.maybe_apply_sims_input_ready();
                 self.maybe_log_startup_progress();
                 self.frame_import_counts.clear();
