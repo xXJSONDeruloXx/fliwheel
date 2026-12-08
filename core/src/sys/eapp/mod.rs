@@ -2539,7 +2539,9 @@ impl Eapp {
     fn retail_gl_default(&self) -> bool {
         // Titles whose live-GL inference is measurably wrong and which the
         // API-faithful renderer draws correctly.
-        matches!(self.metadata.title.as_str(), "77777" | "1500C" | "1500E" | "1B200")
+        // Mini Golf: live GL drew the course layer upside down under an
+        // upright HUD, so the golfer stood on a mirrored hole.
+        matches!(self.metadata.title.as_str(), "77777" | "1500C" | "1500E" | "1B200" | "88888")
     }
 
     fn retail_gl_wanted(&self) -> bool {
