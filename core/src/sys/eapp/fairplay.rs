@@ -89,7 +89,9 @@ fn first_block_is_eapp(key: &[u8; 16], iv: &[u8; 16], exe: &[u8]) -> bool {
     let mut b = [0u8; 16];
     b.copy_from_slice(&exe[..16]);
     cbc_decrypt(key, iv, &mut b);
-    &b[..4] == b"eapp"
+    // The whole 8-byte header (magic + version), not just the magic: a key search that
+    // tries many candidates turns a 32-bit check into a source of false positives.
+    b[..8] == [0x65, 0x61, 0x70, 0x70, 0x00, 0x10, 0x00, 0x10]
 }
 
 #[derive(Default)]
