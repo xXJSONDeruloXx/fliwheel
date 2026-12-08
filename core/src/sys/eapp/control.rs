@@ -30,6 +30,7 @@ pub(super) enum ControlCmd {
     Frame,
     Press { key: String, frames: u64 },
     Wheel { delta: f32, frames: u64 },
+    Touch { position: u8, frames: u64 },
     Wait { frames: u64 },
     Shot { path: String },
     Release,
@@ -69,6 +70,20 @@ fn parse(line: &str) -> Result<ControlCmd, String> {
                 .parse::<f32>()
                 .map_err(|_| "bad wheel delta".to_string())?;
             Ok(ControlCmd::Wheel { delta, frames: num(it.next(), 1)?.max(1) })
+        }
+        "touch" => {
+            // The position byte the poll reports: an angle counter-clockwise from three
+            // o'clock (right 0, top 64, left 128, bottom 192), or one of those names. This is
+            // what LOST walks by ("touch the lower side of the wheel").
+            let at = it.next().ok_or("touch needs a position")?.to_ascii_lowercase();
+            let position = match at.as_str() {
+                "right" | "next" => 0,
+                "top" | "menu" => 64,
+                "left" | "prev" => 128,
+                "bottom" | "play" => 192,
+                n => n.parse::<u8>().map_err(|_| format!("bad touch position {n:?}"))?,
+            };
+            Ok(ControlCmd::Touch { position, frames: num(it.next(), 1)?.max(1) })
         }
         "wait" => Ok(ControlCmd::Wait { frames: num(it.next(), 1)? }),
         "shot" | "screenshot" => {
@@ -135,11 +150,13 @@ pub(super) struct ControlState {
     pub waiters: Vec<(u64, Sender<String>)>,
     /// Advance the guest only while a `wait` is pending.
     pub lockstep: bool,
+    /// (position byte, last guest frame) for a resting finger.
+    pub touch: Option<(u8, u64)>,
 }
 
 impl ControlState {
     pub fn new(rx: Receiver<ControlRequest>, lockstep: bool) -> Self {
-        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep }
+        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep, touch: None }
     }
 }
 

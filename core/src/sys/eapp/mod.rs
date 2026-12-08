@@ -7089,7 +7089,17 @@ impl Eapp {
                     }
                     _ => Self::input_state_bits(&state),
                 };
-                let wheel_bits = if matches!(self.metadata.title.as_str(), "1B200" | "12345") {
+                let touch = self
+                    .control
+                    .as_ref()
+                    .and_then(|c| c.touch)
+                    .filter(|(_, until)| *until >= self.frame_counter)
+                    .map(|(raw, _)| raw);
+                let wheel_bits = if let Some(angle) = touch {
+                    // A finger resting on the wheel: RetailOS reports `bit30 | position byte`
+                    // on every poll while it stays there.
+                    (1 << 30) | angle as u32
+                } else if matches!(self.metadata.title.as_str(), "1B200" | "12345") {
                     self.lost_wheel_poll_bits(state.wheel_delta)
                 } else if holdem_direct {
                     self.holdem_wheel_poll_bits(state.wheel_delta)
@@ -7341,6 +7351,11 @@ impl Eapp {
                 control::ControlCmd::Wheel { delta, frames } => {
                     let ctl = self.control.as_mut().unwrap();
                     ctl.wheel.push((delta, frame + frames));
+                    format!("ok frame {} until {}", frame, frame + frames)
+                }
+                control::ControlCmd::Touch { position, frames } => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.touch = Some((position, frame + frames));
                     format!("ok frame {} until {}", frame, frame + frames)
                 }
                 control::ControlCmd::Wait { frames } => {
