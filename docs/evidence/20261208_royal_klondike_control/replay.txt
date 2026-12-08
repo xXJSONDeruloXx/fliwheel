@@ -1,0 +1,9 @@
+wait 350
+press action 3; wait 70
+wheel 3 1; wait 6; wheel 3 1; wait 6; wheel 3 1; wait 6; wheel 3 1; wait 6; wheel 3 1; wait 10
+press action 3; wait 80
+press action 3; wait 15; wheel -3 1; wait 6; wheel -3 1; wait 6; wheel -3 1; wait 10
+press action 3; wait 120
+shot D:/ipod/runs/roy2/a.png
+press action 3; wait 150
+shot D:/ipod/runs/roy2/b.png
