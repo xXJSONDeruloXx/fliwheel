@@ -1,0 +1,98 @@
+"""mahjong_pairs.py PORT PAIRS OUTDIR -- remove Mahjong (77777) tile pairs through the control channel.
+
+Start the title with `eapp <bundle> --headless --control 127.0.0.1:PORT`, reach a board, then
+run this. It steps the cursor (one wheel step at a time) across the selectable tiles, crops the
+face under the cursor at each stop, picks the two most similar faces, steps until the cursor sits
+on each in turn and selects it, and saves a screenshot after each pair to OUTDIR.
+
+`FLIWHEEL_CTL` names the fliwheel-ctl binary (default: `fliwheel-ctl` on PATH).
+Needs Pillow.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image, ImageChops, ImageStat
+
+CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
+HIGHLIGHT = ((255, 206, 0), (206, 0, 41))  # the cursor frame's two colours
+SAME_FACE = 3.0  # mean RGB difference; identical faces measure under 1
+
+
+def main():
+    port, pairs, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    os.makedirs(out, exist_ok=True)
+    shot_path = os.path.join(tempfile.gettempdir(), 'mahjong_pairs.png').replace('\\', '/')
+
+    def ctl(cmd):
+        return subprocess.run([CTL, '--addr', f'127.0.0.1:{port}', cmd], capture_output=True, text=True).stdout
+
+    def shot():
+        ctl(f'shot {shot_path}')
+        return Image.open(shot_path).convert('RGB')
+
+    def cursor(im):
+        px = im.load()
+        pts = [(x, y) for y in range(25, 212) for x in range(52, 268) if px[x, y] in HIGHLIGHT]
+        if len(pts) < 40:
+            return None  # on the top buttons
+        return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+    def step():
+        ctl('wheel 6 1')
+        ctl('wait 8')
+
+    def face(im, box):
+        x0, y0, x1, y1 = box
+        if x1 - x0 < 28 or y1 - y0 < 34:
+            return None  # partly hidden
+        return im.crop((x0 + 6, y0 + 6, x0 + 24, y0 + 31))
+
+    def diff(a, b):
+        return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+
+    def go_to(target, limit=60):
+        for _ in range(limit):
+            c = cursor(shot())
+            if c is not None and abs(c[0] - target[0]) <= 2 and abs(c[1] - target[1]) <= 2:
+                return True
+            step()
+        return False
+
+    for p in range(pairs):
+        faces = {}
+        for _ in range(30):
+            im = shot()
+            c = cursor(im)
+            if c is not None and c not in faces:
+                f = face(im, c)
+                if f is not None:
+                    faces[c] = f
+            step()
+        pos = list(faces)
+        cands = sorted(
+            (diff(faces[pos[a]], faces[pos[b]]), pos[a], pos[b])
+            for a in range(len(pos))
+            for b in range(a + 1, len(pos))
+        )
+        print(f'pair {p}: {len(pos)} selectable tiles, closest {[round(c[0], 1) for c in cands[:4]]}', flush=True)
+        if not cands or cands[0][0] > SAME_FACE:
+            break
+        _, a, b = cands[0]
+        if not go_to(a):
+            print('  could not reach', a)
+            break
+        ctl('press action 3')
+        ctl('wait 10')
+        if not go_to(b):
+            print('  could not reach', b)
+            break
+        ctl('press action 3')
+        ctl('wait 40')
+        shot().save(os.path.join(out, 'pair_%02d.png' % p))
+        print(f'  selected {a} and {b}', flush=True)
+
+
+if __name__ == '__main__':
+    main()
