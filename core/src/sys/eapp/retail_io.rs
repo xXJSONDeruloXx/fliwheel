@@ -79,6 +79,25 @@ pub(super) struct RetailAsyncIo {
     /// Lower-cased file name -> host path, for every file under the bundle.
     index: Option<HashMap<String, PathBuf>>,
     pub(super) ops: u64,
+    /// Requests completed since the last frame, in completion order, for
+    /// list delivery through `ctx+0x2c`.
+    completed: Vec<u32>,
+}
+
+/// How completions reach the game.
+///
+/// RetailOS's frame pump (`0x0024dac8`) queries the AsyncFileIO subsystem
+/// and stores the result at `ctx+0x2c` before calling the frame vector. The
+/// games walk that singly linked list (`op+0` = next) through their own
+/// trampoline (Royal Solitaire `0x1802bb64` -> `0x18025a24` -> `0x1802596c`),
+/// which clears the op's state byte, copies the position result into the
+/// stream object and then calls `op+0x34(op, op+0x38)`.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(super) enum CompletionDelivery {
+    /// Publish completed requests as the `ctx+0x2c` list.
+    List,
+    /// Call `op+0x34` directly between frames (the reference loader's model).
+    Call,
 }
 
 /// Saved-game names live in the save directory rather than the bundle. The
@@ -105,6 +124,10 @@ impl Eapp {
         matches!(
             self.metadata.title.as_str(),
             "88888" | "11002" | "11050" | "11051" | "11052" | "1C300"
+                // The shared EA RLB-library titles: their legacy one-off
+                // completion shims stop at the splash; the retail contract
+                // reaches their menus.
+                | "50513" | "50514" | "77777"
         )
     }
 
@@ -181,10 +204,49 @@ impl Eapp {
         self.retail_io.files.get_mut(handle as usize - 1)
     }
 
+    pub(super) fn retail_completion_delivery(&self) -> CompletionDelivery {
+        match fliwheel_var("EAPP_ASYNC_DELIVERY").as_deref() {
+            Ok("call") => CompletionDelivery::Call,
+            Ok("list") => CompletionDelivery::List,
+            _ => CompletionDelivery::List,
+        }
+    }
+
+    /// Publish the requests completed since the previous frame as the
+    /// `ctx+0x2c` list the frame vector walks. Called just before every
+    /// frame-vector entry while the retail model is active.
+    pub(super) fn retail_publish_completions(&mut self, ctx: u32) {
+        if ctx == 0 || self.retail_completion_delivery() != CompletionDelivery::List {
+            return;
+        }
+        // A request reused before its completion was delivered can appear
+        // only once in a list; later occurrences wait for the next frame.
+        let mut done = Vec::new();
+        let mut later = Vec::new();
+        for req in std::mem::take(&mut self.retail_io.completed) {
+            if done.contains(&req) {
+                later.push(req);
+            } else {
+                done.push(req);
+            }
+        }
+        self.retail_io.completed = later;
+        let mut head = 0u32;
+        for &req in done.iter().rev() {
+            self.write_guest_u32(req, head);
+            head = req;
+        }
+        self.write_guest_u32(ctx.wrapping_add(0x2c), head);
+    }
+
     fn retail_queue_completion(&mut self, req: u32) {
+        self.retail_io.ops += 1;
+        if self.retail_completion_delivery() == CompletionDelivery::List {
+            self.retail_io.completed.push(req);
+            return;
+        }
         let cb = self.read_guest_u32(req.wrapping_add(REQ_CALLBACK)).unwrap_or(0);
         let ctx = self.read_guest_u32(req.wrapping_add(REQ_CONTEXT)).unwrap_or(0);
-        self.retail_io.ops += 1;
         if cb == 0 {
             debug!(target: "EAPP_IMPORT", "retail async req={:#010x} has no callback", req);
             return;
@@ -315,9 +377,20 @@ impl Eapp {
             self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), 0);
         } else {
             result = self.retail_file(handle).map_or(0, |f| f.bytes.len() as u32);
+            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
         }
-        if obj != 0 {
-            self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), result);
+        if self.retail_completion_delivery() == CompletionDelivery::Call {
+            // Without the game's own completion trampoline, stand in for the
+            // copy it would make into the file object.
+            if obj != 0 {
+                self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), result);
+            }
+        } else {
+            // The game's own trampoline (Royal `0x1802596c`) copies +0x28
+            // into its stream object's result word, and the RLB library reads
+            // that word back as the file size (`0x1801f0c8`): the open's
+            // result is the bytes loaded, or the size for a bufferless open.
+            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), result);
         }
         self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
         info!(
@@ -340,7 +413,15 @@ impl Eapp {
         let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
         let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
         let op = self.read_guest_u8(req.wrapping_add(REQ_OPERATION)).unwrap_or(0);
-        let handle = self.retail_io.handle_by_object.get(&obj).copied().unwrap_or(0);
+        // RetailOS resolves the stream through the handle the game copies
+        // into +0x2c (`0x180259a8` in the RLB library: `op+0x2c = [stream]`),
+        // not through the file object, which titles reuse across files.
+        let cached = self.read_guest_u32(req.wrapping_add(REQ_HANDLE)).unwrap_or(0);
+        let handle = if cached != 0 && (cached as usize) <= self.retail_io.files.len() {
+            cached
+        } else {
+            self.retail_io.handle_by_object.get(&obj).copied().unwrap_or(0)
+        };
         let to_file = self.retail_file(handle).is_some_and(|f| f.writing);
         let got = if handle == 0 {
             0
@@ -358,11 +439,18 @@ impl Eapp {
                 f.position as u32
             });
             self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            debug!(
+                target: "EAPP_IMPORT",
+                "retail seek req={:#010x} handle={} offset={} whence={} -> {}",
+                req, handle, offset, whence, at
+            );
             0
         } else if to_file {
             let n = self.retail_write_from_guest(handle, buffer, length);
-            let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
-            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            if op == OP_READ || self.retail_completion_delivery() == CompletionDelivery::Call {
+                let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
+                self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            }
             n
         } else if op == OP_READ {
             let n = self.retail_read_into_guest(handle, buffer, length);
@@ -378,7 +466,7 @@ impl Eapp {
         } else {
             self.retail_read_into_guest(handle, buffer, length)
         };
-        if obj != 0 {
+        if obj != 0 && self.retail_completion_delivery() == CompletionDelivery::Call {
             self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), got);
         }
         if op != OP_SEEK {
@@ -397,7 +485,15 @@ impl Eapp {
             if ok { STATUS_OK } else { STATUS_FAILED },
         );
         self.retail_queue_completion(req);
-        got
+        // Accepting the request is what the return reports (`0x001e36c8`
+        // returns non-zero once queued); Royal Solitaire's seek wrapper only
+        // marks the operation in flight on a non-zero answer and otherwise
+        // resubmits forever. Keep the byte count for transfers that moved data.
+        if handle == 0 {
+            0
+        } else {
+            got.max(1)
+        }
     }
 
     fn retail_store_open(&mut self, path_ptr: u32, record: u32) -> u32 {

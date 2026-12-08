@@ -73,3 +73,43 @@ Frames are in [`docs/evidence/20261208_minigolf_retail_async/`](../evidence/2026
   spinner; that handoff is the next investigation.
 - Wall-clock speed on this host was measured under heavy unrelated CPU load
   and is not yet a valid performance number.
+
+## Follow-up: list delivery, request-only results (same day)
+
+Royal Solitaire showed the model was still answering in the wrong place.
+Its frame vector (`0x1802bb48`) loads `[ctx+0x2c]` and walks that list
+(`0x18025a24`, link at `op+0`) through its own trampoline `0x1802596c`, which
+clears the op's state byte, copies `req+0x28` into `[stream+8]` when the status
+is 0 and the value is not -1, and only then calls `op+0x34(op, op+0x38)`. This
+matches the RetailOS frame pump storing the AsyncFileIO query result at
+`ctx+0x2c` (`0x0024dacc`). So:
+
+- completions are now published as the `ctx+0x2c` list before each frame
+  (`FLIWHEEL_EAPP_ASYNC_DELIVERY=call` restores direct calls);
+- the host writes request fields only: status `+0x20`, transfer count / size
+  `+0x24`, the open's result (bytes loaded, or the file size for a bufferless
+  open) and the op-4/op-5 position in `+0x28`, handle `+0x2c`. The RLB library
+  reads the file size back from `[stream+8]` (`0x1801f0c8`);
+- later operations resolve their stream through `+0x2c` (the RLB library
+  copies `[stream]` there in `0x180259a8`) because titles reuse one stream
+  object for several files;
+- `AsyncFileIO:2` returns non-zero for an accepted request. Royal's seek
+  wrapper marks the op in flight only on a non-zero answer and otherwise
+  re-submitted the same seek every frame.
+
+Results with list delivery (headless, scripted):
+
+| title | before | now |
+| --- | --- | --- |
+| Mini Golf `88888` | — | unchanged route still works; a later run resumes the saved game from `.fliwheel-saves/jdmgp.sav`, raises the power meter and takes a stroke (0 -> 1) |
+| Royal Solitaire `50514` | character splash | animated title, main menu, Select Game list (`Aces Up` ... `Peaks`) |
+| Sudoku `50513` | black screen (default path) | title, main menu, Game Setup, Player Name |
+| SAT Prep Reading `11050` | splash + spinner | loads fonts and `Data/*.txt`, reaches Name Entry |
+| Mahjong `77777` | title (opt-in flags) | menus and name entry, but drawn upside down with atlas-wide sprite errors |
+| The Sims Bowling `1500C` (`=retail`) | title | streams `gameLib.rlb` with a progress bar, then draws only fragments |
+
+`50513`, `50514` and `77777` are now on the retail model by default. Frames:
+[`docs/evidence/20261208_retail_async_list/`](../evidence/20261208_retail_async_list/).
+
+The remaining failures in this table (Mahjong orientation and atlas UVs, the
+Sims scene, the SAT name-entry box) are in the live GL renderer, not file I/O.

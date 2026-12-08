@@ -10604,6 +10604,11 @@ impl Eapp {
             };
             let _ = self.write_guest_bytes(self.app_object, &[reason]);
         }
+        if self.retail_async_enabled() {
+            // RetailOS stores the completed AsyncFileIO requests at ctx+0x2c
+            // before every frame-vector call (`0x0024dacc`).
+            self.retail_publish_completions(self.app_object);
+        }
         self.cpu.reg_set(self.cpu.mode(), 0, self.app_object);
         self.cpu.reg_set(self.cpu.mode(), 1, frame_context);
         // The direct HLE writes all four EABI arguments before every vector
