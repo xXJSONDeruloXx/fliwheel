@@ -54,6 +54,15 @@ struct Texture {
     alpha_only: bool,
 }
 
+/// `FLIWHEEL_RETAIL_GL_DUMP=DIR`: write each uploaded texture to
+/// `DIR/tex<name>_<w>x<h>.rgba` (raw RGBA) for inspection.
+fn dump_texture(name: u32, w: usize, h: usize, rgba: &[u8]) {
+    if let Some(dir) = std::env::var_os("FLIWHEEL_RETAIL_GL_DUMP") {
+        let path = std::path::Path::new(&dir).join(format!("tex{}_{}x{}.rgba", name, w, h));
+        let _ = std::fs::write(path, rgba);
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct VertexArray {
     ty: u32,
@@ -506,7 +515,14 @@ impl RetailGl {
             0x8b97 | 0x8b98 | 0x8b99 | 0x8b92 | 0x8b93 | 0x8b94 => 2,
             _ => 4,
         };
-        let palette: Vec<[u8; 4]> = (0..256)
+        // PALETTE4 formats carry 16 entries and pack two 4-bit indices per
+        // byte, the first texel in the high nibble (OES_compressed_paletted_texture).
+        let four_bit = (0x8b90..=0x8b94).contains(&ifmt);
+        let entries = if four_bit { 16 } else { 256 };
+        if super::env_os("FLIWHEEL_RETAIL_GL_TRACE").is_some() {
+            eprintln!("GLTRACE paletted tex={} {}x{} ifmt={:#06x}", self.bound_texture, w, h, ifmt);
+        }
+        let palette: Vec<[u8; 4]> = (0..entries)
             .map(|i| {
                 let a = data + (i * entry) as u32;
                 match (entry, ifmt) {
@@ -546,11 +562,22 @@ impl RetailGl {
                 }
             })
             .collect();
-        let base = data + 256 * entry as u32;
+        let base = data + (entries * entry) as u32;
         let mut rgba = Vec::with_capacity(w * h * 4);
         for i in 0..w * h {
-            rgba.extend_from_slice(&palette[mem.read8(base + i as u32) as usize]);
+            let index = if four_bit {
+                let byte = mem.read8(base + (i / 2) as u32);
+                if i % 2 == 0 {
+                    byte >> 4
+                } else {
+                    byte & 0xf
+                }
+            } else {
+                mem.read8(base + i as u32)
+            };
+            rgba.extend_from_slice(&palette[index as usize]);
         }
+        dump_texture(self.bound_texture, w, h, &rgba);
         self.textures.insert(
             self.bound_texture,
             Texture {
@@ -767,6 +794,7 @@ impl RetailGl {
             }
         }
         let alpha_only = format == GL_ALPHA;
+        dump_texture(self.bound_texture, w, h, &rgba);
         self.textures.insert(
             self.bound_texture,
             Texture {
@@ -890,6 +918,9 @@ impl RetailGl {
         // Attribute 1 is (u,v) when size=2 and a colour when size=4.
         let attr1_is_colour = matches!(self.arrays[1], Some(a) if a.size == 4);
         let has_colour = self.has_attr(2);
+        // A four-component colour array carries alpha (iQuiz fades its
+        // "Time's Up!" label in and out this way).
+        let colour_alpha = matches!(self.arrays[2], Some(a) if a.size >= 4);
         let pos_size = self.arrays[0].map_or(4, |a| a.size);
         let v: Vec<Vertex> = idx
             .iter()
@@ -910,7 +941,11 @@ impl RetailGl {
                             self.attr(mem, 2, n, 1),
                             self.attr(mem, 2, n, 2),
                         ],
-                        1.0,
+                        if colour_alpha {
+                            self.attr(mem, 2, n, 3)
+                        } else {
+                            1.0
+                        },
                     )
                 } else {
                     ([1.0, 1.0, 1.0], 1.0)
@@ -1053,11 +1088,8 @@ impl RetailGl {
                 };
                 let mut rgb = [lerp(0), lerp(1), lerp(2)];
                 let mut tex_alpha_only = false;
-                let mut alpha: u8 = if textured {
-                    255
-                } else {
-                    ((w0 * a.a + w1 * b.a + w2 * c.a).clamp(0.0, 1.0) * 255.0) as u8
-                };
+                let vertex_alpha = (w0 * a.a + w1 * b.a + w2 * c.a).clamp(0.0, 1.0);
+                let mut alpha: u8 = (vertex_alpha * 255.0) as u8;
                 if alpha == 0 {
                     continue;
                 }
@@ -1098,7 +1130,12 @@ impl RetailGl {
                     if a_f < 8 && !self.ignore_colour_key {
                         continue;
                     }
-                    alpha = a_f;
+                    // Texture alpha times the vertex alpha (1.0 unless a
+                    // four-component colour array supplies one).
+                    alpha = (a_f as f32 * vertex_alpha).round() as u8;
+                    if alpha == 0 {
+                        continue;
+                    }
                     if t.alpha_only {
                         tex_alpha_only = true;
                     } else {
@@ -1121,8 +1158,12 @@ impl RetailGl {
                         ];
                     }
                 }
-                // An all-zero colour register draws nothing under any reading.
-                if self.modulate == [0.0; 4] {
+                // An all-zero colour register draws nothing when it is the
+                // colour source (SAT Prep's full-screen font atlas). A draw
+                // with a colour array takes its colour from the vertices:
+                // iQuiz leaves the register at zero for its backgrounds and
+                // text, which skipping turned into a black screen.
+                if self.modulate == [0.0; 4] && !colour_array {
                     continue;
                 }
                 // The register is the ink of an alpha-only texture when no

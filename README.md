@@ -64,10 +64,21 @@ Commands: `frame`, `press KEY [FRAMES]` (`action`, `menu`, `up`, `down`,
 `left`, `right`), `wheel DELTA [FRAMES]`, `touch SIDE|BYTE [FRAMES]` (a finger
 resting on the wheel: `right` `top` `left` `bottom` or the position byte; LOST
 walks this way), `wait FRAMES`, `shot PATH`
-(`.png` or `.ppm`), `release`, `quit`. It works headed and `--headless`.
+(`.png` or `.ppm`), `release`, `quit`. For debugging, `peek ADDR [LEN]` dumps
+guest memory (hex address) and `trace ADDR [N]` logs the registers the next N
+times the guest reaches that PC. It works headed and `--headless`.
 Headless control runs are lockstep: the guest only advances during a `wait`, so an agent can inspect and act between frames (`FLIWHEEL_CONTROL_LOCKSTEP=0` runs freely).
 Headed play is paced to 30 guest frames per second (`FLIWHEEL_FPS`, 0 for
 unthrottled); headless runs are not paced.
+
+## Music library
+
+Games that browse the iPod's music (musika, iQuiz) see a synthetic library
+built from the `.m4a`/`.aac`/`.mp4`/`.wav` files in `FLIWHEEL_MUSIC_DIR` (one
+or more folders, separated like `PATH`), or the title's own bundled songs when
+that is unset. Titles, artists, albums and genres come from the files' iTunes
+tags; the game's soundtrack streams and the songs it picks play through the
+desktop audio output.
 
 ## Working model
 

@@ -362,7 +362,16 @@ impl Eapp {
         };
         let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
         if handle == 0 {
-            info!(target: "EAPP_IMPORT", "retail open {:?} mode={} req={:#010x} -> MISS", name, mode & 0xff, req);
+            let raw = self.read_guest_bytes(path_ptr, 48).unwrap_or_default();
+            info!(
+                target: "EAPP_IMPORT",
+                "retail open {:?} mode={} req={:#010x} path_ptr={:#010x} raw={:02x?} -> MISS",
+                name,
+                mode & 0xff,
+                req,
+                path_ptr,
+                raw
+            );
             self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_FAILED);
             self.retail_queue_completion(req);
             return 0;
@@ -582,6 +591,21 @@ impl Eapp {
             16 => self.retail_store_write(args[0], args[1], args[2]),
             _ => return None,
         };
+        if super::env_os("FLIWHEEL_IO_TRACE").is_some() {
+            let lr = self.cpu.reg_get(self.cpu.mode(), 14);
+            info!(
+                target: "EAPP_IMPORT",
+                "IO AsyncFileIO:{} r0={:#x} r1={:#x} r2={:#x} r3={:#x} lr={:#010x} frame={} -> {:#x}",
+                ordinal,
+                args[0],
+                args[1],
+                args[2],
+                args[3],
+                lr,
+                self.frame_counter,
+                ret
+            );
+        }
         Some(ret)
     }
 }

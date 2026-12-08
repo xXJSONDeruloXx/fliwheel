@@ -19,6 +19,7 @@ mod gl_decode;
 mod gl_trace;
 mod live_gl;
 mod rasterizer;
+mod music;
 mod retail_gl;
 mod retail_io;
 mod usse;
@@ -506,6 +507,27 @@ pub struct EappAudioEvent {
 
 pub type EappAudioEventQueue = Arc<Mutex<VecDeque<EappAudioEvent>>>;
 
+/// `resource_type` of an audio event that starts a now-playing entry.
+pub const AUDIO_EVENT_MUSIC: u32 = 0x5354_524d;
+/// `resource_type` of an audio event that stops the music player.
+pub const AUDIO_EVENT_MUSIC_STOP: u32 = 0x5354_4f50;
+/// `resource_type` of an audio event that pauses (index 1) or resumes
+/// (index 0) the music player. A `AUDIO_EVENT_MUSIC` event's index is the
+/// repeat mode: non-zero loops the entry.
+pub const AUDIO_EVENT_MUSIC_PAUSE: u32 = 0x5041_5553;
+
+#[derive(Debug, Clone)]
+enum NowPlaying {
+    /// A bundle file the game registered with `Audio:40`.
+    Stream(String),
+    /// An index into the music library.
+    Track(usize),
+}
+
+/// Opaque handles the Metadata framework hands out.
+const TRACK_HANDLE_BASE: u32 = 0x4d54_0000;
+const NAME_HANDLE_BASE: u32 = 0x4d4e_0000;
+
 #[derive(Debug, Clone)]
 pub struct EappMetadata {
     pub title: String,
@@ -778,6 +800,25 @@ pub struct Eapp {
     retail_gl: Option<retail_gl::RetailGl>,
     /// Agent-native control channel; see `control`.
     control: Option<control::ControlState>,
+    /// The now-playing list: `miscTBD:14` resolves a name, `Audio:40`
+    /// registers it as a stream, `Metadata:127` appends a library track,
+    /// `Audio:43` plays one by index and `Metadata:134` counts them (the
+    /// stream half measured by ipod-emulator).
+    now_playing: Vec<NowPlaying>,
+    pending_stream_name: Option<String>,
+    /// `Metadata:62`, the now-playing playlist: handed back, never read.
+    metadata_playlist: u32,
+    /// The synthetic music library behind Metadata, loaded on first use.
+    music: Option<music::MusicLibrary>,
+    /// Index into `now_playing` of the entry `Audio:43` started, if any.
+    now_playing_index: Option<usize>,
+    /// The player's transport state as `Audio:47`/`Audio:56` report it:
+    /// 0 stopped, 1 playing, 2 paused.
+    player_state: u32,
+    /// Frame at which the current entry started, for its play position.
+    player_started_frame: u64,
+    /// `Audio:48` repeat mode: 0 off, 1 one, 2 all.
+    player_repeat: u32,
     /// Minimum wall time per guest frame for headed play; `None` runs flat out.
     frame_period: Option<std::time::Duration>,
     last_frame_at: Option<Instant>,
@@ -1179,6 +1220,14 @@ impl Eapp {
             retail_io: Default::default(),
             retail_gl: None,
             control: None,
+            now_playing: Vec::new(),
+            pending_stream_name: None,
+            metadata_playlist: 0,
+            music: None,
+            now_playing_index: None,
+            player_state: 0,
+            player_started_frame: 0,
+            player_repeat: 0,
             frame_period: None,
             last_frame_at: None,
             virtual_clock_last: 0,
@@ -2288,6 +2337,8 @@ impl Eapp {
             );
         }
 
+        self.count_guest_pc(pc);
+        self.control_trace_pc(pc);
         self.observe_audio_guest_pc(pc);
         self.maybe_trace_string_path(pc);
         self.maybe_trace_guest_pc(pc);
@@ -2482,7 +2533,7 @@ impl Eapp {
             "OpenGLES" => self.handle_open_gl_import(import.ordinal, args),
             "InputEvents" => self.handle_input_events_import(import.ordinal, args),
             "Settings" => self.handle_settings_import(import.ordinal, args),
-            "Metadata" => 0,
+            "Metadata" => self.handle_metadata_import(import.ordinal, args),
             "miscTBD" => self.handle_misc_import(import.ordinal, args),
             "Audio" => self.handle_audio_import(import.ordinal, pc, lr, args),
             "AsyncFileIO" => self.handle_async_file_io_import(import.ordinal, args),
@@ -6953,12 +7004,15 @@ impl Eapp {
                 // microsecond units, so expose host monotonic microseconds.
                 self.handle_misc9_time_api(args)
             }
-            2 if self.metadata.title == "12345" => {
+            2 if self.metadata.title != "1B200" => {
                 // PR #3 binds miscTBD:2 as realloc(old, size). Vortex grows
                 // its localization strings one append at a time; returning
                 // zero leaves every key null and the parser never reaches
-                // the next async asset. Preserve the old prefix and extend
-                // the top allocation in place when possible.
+                // the next async asset. iQuiz reformats one string object
+                // per font path, so with realloc answering zero every second
+                // path came out empty and the font chain stalled on its open.
+                // Preserve the old prefix and extend the top allocation in
+                // place when possible. LOST allocates from its own heap.
                 let old = args[0];
                 let want = args[1];
                 let result = match (old, want) {
@@ -7028,6 +7082,7 @@ impl Eapp {
                 ret
             }
             12 => self.handle_misc12_local_time(args),
+            14 => self.handle_resolve_stream_name(args),
             _ => 0,
         }
     }
@@ -7392,6 +7447,28 @@ impl Eapp {
                 control::ControlCmd::Quit => {
                     self.halted = true;
                     format!("ok frame {}", frame)
+                }
+                control::ControlCmd::Peek { addr, len } => match self.read_guest_bytes(addr, len as usize) {
+                    Some(b) => {
+                        let hex: Vec<String> = b
+                            .chunks(16)
+                            .enumerate()
+                            .map(|(i, c)| {
+                                let h: Vec<String> = c.iter().map(|x| format!("{:02x}", x)).collect();
+                                format!("{:08x} {}", addr as usize + i * 16, h.join(" "))
+                            })
+                            .collect();
+                        format!("ok frame {} | {}", frame, hex.join(" | "))
+                    }
+                    None => format!("error unmapped {:#010x}", addr),
+                },
+                control::ControlCmd::Trace { addr, count } => {
+                    let ctl = self.control.as_mut().unwrap();
+                    ctl.traces.retain(|(a, _)| *a != addr);
+                    if count > 0 {
+                        ctl.traces.push((addr, count));
+                    }
+                    format!("ok frame {} tracing {:#010x} x{}", frame, addr, count)
                 }
             };
             let _ = req.reply.send(reply);
@@ -7823,8 +7900,326 @@ impl Eapp {
         }
     }
 
+    /// The control channel's `trace ADDR [N]`: log r0..r12, sp and lr when
+    /// the guest reaches a traced PC.
+    fn control_trace_pc(&mut self, pc: u32) {
+        let Some(ctl) = self.control.as_mut() else { return };
+        if ctl.traces.is_empty() {
+            return;
+        }
+        let Some(slot) = ctl.traces.iter_mut().find(|(a, _)| *a == pc) else { return };
+        slot.1 -= 1;
+        ctl.traces.retain(|(_, n)| *n > 0);
+        let mode = self.cpu.mode();
+        let r: Vec<String> = (0..16u8).map(|i| format!("{:08x}", self.cpu.reg_get(mode, i))).collect();
+        let mem: Vec<String> = (0..4u8)
+            .map(|i| {
+                let a = self.cpu.reg_get(mode, i);
+                let b = self.read_guest_bytes(a, 16).unwrap_or_default();
+                format!("[r{}] {:02x?}", i, b)
+            })
+            .collect();
+        warn!(
+            target: "EAPP",
+            "TRACE pc={:#010x} frame={} r0-r15={} {}",
+            pc,
+            self.frame_counter,
+            r.join(" "),
+            mem.join(" ")
+        );
+    }
+
+    /// `FLIWHEEL_PC_HIST=PREFIX`: count executed guest PCs and write the
+    /// counts of every 150-frame window to `PREFIX_<frame>.txt`.
+    fn count_guest_pc(&mut self, pc: u32) {
+        thread_local! {
+            static HIST: std::cell::RefCell<(Option<String>, HashMap<u32, u64>, u64)> =
+                std::cell::RefCell::new((std::env::var("FLIWHEEL_PC_HIST").ok(), HashMap::new(), 0));
+        }
+        let frame = self.frame_counter;
+        HIST.with(|h| {
+            let mut h = h.borrow_mut();
+            let Some(prefix) = h.0.clone() else { return };
+            *h.1.entry(pc).or_insert(0) += 1;
+            if frame >= h.2 + 150 {
+                let mut v: Vec<(u32, u64)> = h.1.drain().collect();
+                v.sort();
+                let text: String = v.iter().map(|(p, n)| format!("{:08x} {}{}", p, n, "\n")).collect();
+                let _ = std::fs::write(format!("{}_{}.txt", prefix, frame), text);
+                h.2 = frame;
+            }
+        });
+    }
+
+    fn music_library(&mut self) -> &music::MusicLibrary {
+        if self.music.is_none() {
+            let dirs: Vec<PathBuf> = env_os("FLIWHEEL_MUSIC_DIR")
+                .map(|v| std::env::split_paths(&v).collect())
+                .unwrap_or_default();
+            let lib = music::MusicLibrary::load(&dirs, &self.metadata.bundle_dir);
+            info!(target: "EAPP_AUDIO", "music library: {} tracks", lib.tracks.len());
+            for (i, t) in lib.tracks.iter().enumerate() {
+                info!(
+                    target: "EAPP_AUDIO",
+                    "  track {} {:?} / {:?} / {:?} {} ms",
+                    i,
+                    t.title,
+                    t.artist,
+                    t.album,
+                    t.duration_ms
+                );
+            }
+            self.music = Some(lib);
+        }
+        self.music.as_ref().unwrap()
+    }
+
+    fn track_from_handle(&mut self, handle: u32) -> Option<usize> {
+        let idx = handle.wrapping_sub(TRACK_HANDLE_BASE) as usize;
+        (handle >= TRACK_HANDLE_BASE && idx < self.music_library().tracks.len()).then(|| idx)
+    }
+
+    /// The artist, album or genre names (kind 1, 2, 3) in library order.
+    fn library_names(&mut self, kind: u32) -> Vec<String> {
+        let lib = self.music_library();
+        match kind {
+            1 => lib.distinct(|t| &t.artist),
+            2 => lib.distinct(|t| &t.album),
+            _ => lib.distinct(|t| &t.genre),
+        }
+    }
+
+    /// `(handle, char *buf, int *len)`: copy a NUL-terminated string into
+    /// `buf`, whose capacity `*len` gives, and store its length in `*len`.
+    fn metadata_copy_string(&mut self, text: &str, buf: u32, len_ptr: u32) -> u32 {
+        let cap = if len_ptr != 0 { self.read_guest_u32(len_ptr).unwrap_or(0) as usize } else { 0x100 };
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.truncate(cap.saturating_sub(1).min(0x400));
+        let n = bytes.len() as u32;
+        if buf != 0 && cap > 0 {
+            bytes.push(0);
+            self.write_guest_bytes(buf, &bytes);
+        }
+        if len_ptr != 0 {
+            self.write_guest_u32(len_ptr, n);
+        }
+        0
+    }
+
+    /// The Metadata framework over the synthetic library in `music`, and its
+    /// now-playing playlist. Browse filters are accepted and ignored, so every
+    /// list shows the whole library.
+    fn handle_metadata_import(&mut self, ordinal: u32, args: [u32; 4]) -> u32 {
+        const OUT_OF_RANGE: u32 = 0u32.wrapping_sub(50);
+        let ret = match ordinal {
+            0 => 1,
+            2 => 2,
+            40 => self.library_names(1).len() as u32,
+            41 => self.library_names(2).len() as u32,
+            42 => self.library_names(3).len() as u32,
+            45 => self.music_library().tracks.len() as u32,
+            53 | 54 | 55 => {
+                let kind = match ordinal {
+                    54 => 1,
+                    53 => 2,
+                    _ => 3,
+                };
+                if (args[1] as usize) < self.library_names(kind).len() {
+                    NAME_HANDLE_BASE | (kind << 12) | args[1]
+                } else {
+                    OUT_OF_RANGE
+                }
+            }
+            118 => {
+                let h = args[0].wrapping_sub(NAME_HANDLE_BASE);
+                let (kind, idx) = (h >> 12, (h & 0xfff) as usize);
+                let name = self.library_names(kind).get(idx).cloned().unwrap_or_default();
+                self.metadata_copy_string(&name, args[1], args[2])
+            }
+            58 => {
+                if (args[1] as usize) < self.music_library().tracks.len() {
+                    TRACK_HANDLE_BASE + args[1]
+                } else {
+                    OUT_OF_RANGE
+                }
+            }
+            // Track by persistent ID: the IDs handed out by #64 are index + 1.
+            // The ID is 64-bit, but #64 returns only r0, so the high word the
+            // game passes back in r3 is whatever r1 held; match the low word.
+            59 => {
+                let idx = args[2].wrapping_sub(1) as usize;
+                if idx < self.music_library().tracks.len() {
+                    TRACK_HANDLE_BASE + idx as u32
+                } else {
+                    0
+                }
+            }
+            63 => u32::from(self.track_from_handle(args[0]).is_some()),
+            // 64-bit returns (r0:r1): the persistent ID and the length in
+            // samples. musika times its beat map by elapsed_ms * samples /
+            // duration_ms, so a zero length freezes the song at its start.
+            64 | 149 => {
+                let v = match self.track_from_handle(args[0]) {
+                    Some(i) if ordinal == 64 => i as u64 + 1,
+                    Some(i) => self.music_library().tracks[i].sample_count(),
+                    None => 0,
+                };
+                let mode = self.cpu.mode();
+                self.cpu.reg_set(mode, 1, (v >> 32) as u32);
+                v as u32
+            }
+            // Duration: #84 in seconds (musika rejects songs of 50 or less
+            // with "the song is too short to play"), #85 in milliseconds.
+            84 | 85 => match self.track_from_handle(args[0]) {
+                Some(i) => {
+                    let ms = self.music_library().tracks[i].duration_ms;
+                    if ordinal == 84 {
+                        ms / 1000
+                    } else {
+                        ms
+                    }
+                }
+                None => 0,
+            },
+            65..=69 | 74 => {
+                let text = match self.track_from_handle(args[0]) {
+                    Some(i) => {
+                        let t = &self.music_library().tracks[i];
+                        match ordinal {
+                            65 => t.path.to_string_lossy().into_owned(),
+                            66 => t.title.clone(),
+                            67 => t.album.clone(),
+                            68 => t.artist.clone(),
+                            69 => t.genre.clone(),
+                            _ => String::new(),
+                        }
+                    }
+                    None => String::new(),
+                };
+                self.metadata_copy_string(&text, args[1], args[2])
+            }
+            62 => {
+                if self.metadata_playlist == 0 {
+                    self.metadata_playlist = self.alloc_zeroed(0x90);
+                }
+                self.metadata_playlist
+            }
+            119 => {
+                self.now_playing.clear();
+                self.now_playing_index = None;
+                0
+            }
+            127 => {
+                if let Some(i) = self.track_from_handle(args[1]) {
+                    self.now_playing.push(NowPlaying::Track(i));
+                }
+                0
+            }
+            // The track at a now-playing index; streams are not tracks.
+            133 => match self.now_playing.get(args[1] as usize) {
+                Some(NowPlaying::Track(i)) => TRACK_HANDLE_BASE + *i as u32,
+                _ => 0,
+            },
+            125 => self.now_playing_index.map_or(u32::MAX, |i| i as u32),
+            134 => self.now_playing.len() as u32,
+            _ => 0,
+        };
+        if env_os("FLIWHEEL_METADATA_TRACE").is_some() {
+            info!(
+                target: "EAPP_AUDIO",
+                "Metadata:{} r0={:#x} r1={:#x} r2={:#x} r3={:#x} lr={:#010x} -> {:#x}",
+                ordinal,
+                args[0],
+                args[1],
+                args[2],
+                args[3],
+                self.cpu.reg_get(self.cpu.mode(), 14),
+                ret
+            );
+        }
+        ret
+    }
+
+    /// `miscTBD:14(_, out, &len, name)`: resolve a bundle name into a path
+    /// record (two header words, then the string at +8).
+    fn handle_resolve_stream_name(&mut self, args: [u32; 4]) -> u32 {
+        let (out, name_ptr) = (args[1], args[3]);
+        let Some(name) = self.try_read_c_string(name_ptr, 96) else { return 0 };
+        if out != 0 {
+            let mut rec = Vec::with_capacity(name.len() + 9);
+            rec.extend_from_slice(&0u32.to_le_bytes());
+            rec.extend_from_slice(&8u32.to_le_bytes());
+            rec.extend_from_slice(name.as_bytes());
+            rec.push(0);
+            self.write_guest_bytes(out, &rec);
+        }
+        self.pending_stream_name = Some(name);
+        0
+    }
+
+    fn now_playing_path(&mut self, idx: usize) -> Option<PathBuf> {
+        match self.now_playing.get(idx)?.clone() {
+            NowPlaying::Stream(name) => self.resolve_bundle_path(&name),
+            NowPlaying::Track(i) => self.music_library().tracks.get(i).map(|t| t.path.clone()),
+        }
+    }
+
+    /// The music player: `Audio:40` registers a stream, `#43` plays a
+    /// now-playing entry, `#45` stops, `#46` toggles pause, `#47`/`#56`
+    /// report the state and `#48` sets repeat.
+    fn handle_audio_stream_import(&mut self, ordinal: u32, args: [u32; 4]) -> Option<u32> {
+        match ordinal {
+            40 => {
+                let name = self.pending_stream_name.take().unwrap_or_default();
+                info!(target: "EAPP_AUDIO", "audio stream {} = {:?}", self.now_playing.len(), name);
+                self.now_playing.push(NowPlaying::Stream(name));
+                Some(self.now_playing.len() as u32 - 1)
+            }
+            43 => {
+                let idx = args[0] as usize;
+                if idx < self.now_playing.len() {
+                    let path = self.now_playing_path(idx);
+                    info!(target: "EAPP_AUDIO", "audio play {} = {:?}", idx, path);
+                    self.now_playing_index = Some(idx);
+                    self.player_state = 1;
+                    self.player_started_frame = self.frame_counter;
+                    self.queue_audio_event(AUDIO_EVENT_MUSIC, self.player_repeat, path);
+                }
+                Some(0)
+            }
+            45 => {
+                if self.player_state != 0 {
+                    self.queue_audio_event(AUDIO_EVENT_MUSIC_STOP, 0, None);
+                }
+                self.player_state = 0;
+                Some(0)
+            }
+            46 => {
+                self.player_state = match self.player_state {
+                    1 => 2,
+                    2 => 1,
+                    s => s,
+                };
+                if self.player_state != 0 {
+                    self.queue_audio_event(AUDIO_EVENT_MUSIC_PAUSE, u32::from(self.player_state == 2), None);
+                }
+                Some(0)
+            }
+            47 | 56 => Some(self.player_state),
+            // Repeat mode, masked to a byte; above 2 is rejected downstream.
+            48 => {
+                self.player_repeat = (args[0] & 0xff).min(2);
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+
     fn handle_audio_import(&mut self, ordinal: u32, pc: u32, lr: u32, args: [u32; 4]) -> u32 {
         self.trace_audio_call(ordinal, pc, lr, args);
+        if let Some(ret) = self.handle_audio_stream_import(ordinal, args) {
+            return ret;
+        }
 
         // Audio:52 (r0=rserver base) and Audio:51 (r0=prev_ret, r3=shared_ptr)
         // are part of Lost's render-server init. The game divides:

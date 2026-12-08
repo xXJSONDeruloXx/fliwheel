@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc as chan;
 
 use fliwheel_core::gui::{ButtonCallback, RenderCallback, ScrollCallback, TakeControls};
-use fliwheel_core::sys::eapp::{Eapp, EappAudioEventQueue, EappBinds, EappKey};
+use fliwheel_core::sys::eapp::{
+    Eapp, EappAudioEventQueue, EappBinds, EappKey, AUDIO_EVENT_MUSIC, AUDIO_EVENT_MUSIC_PAUSE,
+    AUDIO_EVENT_MUSIC_STOP,
+};
 use minifb::{Key, ScaleMode, Window, WindowOptions};
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use structopt::StructOpt;
 
 #[path = "../ipg.rs"]
@@ -79,6 +82,8 @@ struct DesktopAudio {
     _stream: OutputStream,
     handle: OutputStreamHandle,
     voices: Vec<DesktopAudioVoice>,
+    /// The music player's one voice: a now-playing entry replaces it.
+    music: Option<Sink>,
 }
 
 struct DesktopAudioVoice {
@@ -99,12 +104,39 @@ impl DesktopAudio {
                 _stream,
                 handle,
                 voices: Vec::new(),
+                music: None,
             }),
             Err(err) => {
                 warn!(target: "EAPP_AUDIO", "no desktop audio output: {}", err);
                 None
             }
         }
+    }
+
+    /// Start a now-playing entry, looping when the game set a repeat mode.
+    fn play_music(&mut self, path: Option<&Path>, repeat: bool) {
+        if let Some(m) = self.music.take() {
+            m.stop();
+        }
+        let Some(path) = path else { return };
+        let decoded = File::open(path)
+            .map_err(|e| e.to_string())
+            .and_then(|f| Decoder::new(BufReader::new(f)).map_err(|e| e.to_string()));
+        let source = match decoded {
+            Ok(s) => s,
+            Err(err) => {
+                warn!(target: "EAPP_AUDIO", "could not play music {}: {}", path.display(), err);
+                return;
+            }
+        };
+        let Ok(sink) = Sink::try_new(&self.handle) else { return };
+        if repeat {
+            sink.append(source.buffered().repeat_infinite());
+        } else {
+            sink.append(source);
+        }
+        info!(target: "EAPP_AUDIO", "music {} repeat={}", path.display(), repeat);
+        self.music = Some(sink);
     }
 
     fn pump(&mut self, events: &EappAudioEventQueue) {
@@ -117,6 +149,29 @@ impl DesktopAudio {
             Err(_) => return,
         };
         for event in pending {
+            match event.resource_type {
+                AUDIO_EVENT_MUSIC_STOP => {
+                    if let Some(m) = self.music.take() {
+                        m.stop();
+                    }
+                    continue;
+                }
+                AUDIO_EVENT_MUSIC_PAUSE => {
+                    if let Some(m) = &self.music {
+                        if event.resource_index == 1 {
+                            m.pause();
+                        } else {
+                            m.play();
+                        }
+                    }
+                    continue;
+                }
+                AUDIO_EVENT_MUSIC => {
+                    self.play_music(event.host_path.as_deref(), event.resource_index != 0);
+                    continue;
+                }
+                _ => {}
+            }
             let Some(path) = event.host_path else {
                 warn!(
                     target: "EAPP_AUDIO",

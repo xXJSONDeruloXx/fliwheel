@@ -35,6 +35,10 @@ pub(super) enum ControlCmd {
     Shot { path: String },
     Release,
     Quit,
+    /// Read guest memory: `peek ADDR [LEN]` (hex address, LEN bytes, 64 by default).
+    Peek { addr: u32, len: u32 },
+    /// Log the registers the next N times the guest reaches a PC: `trace ADDR [N]`.
+    Trace { addr: u32, count: u32 },
 }
 
 pub(super) struct ControlRequest {
@@ -94,6 +98,15 @@ fn parse(line: &str) -> Result<ControlCmd, String> {
             Ok(ControlCmd::Shot { path })
         }
         "release" => Ok(ControlCmd::Release),
+        "peek" | "trace" => {
+            let a = it.next().ok_or("needs an address")?;
+            let addr = u32::from_str_radix(a.trim_start_matches("0x"), 16).map_err(|_| format!("bad address {a:?}"))?;
+            if verb == "peek" {
+                Ok(ControlCmd::Peek { addr, len: num(it.next(), 64)?.min(4096) as u32 })
+            } else {
+                Ok(ControlCmd::Trace { addr, count: num(it.next(), 1)? as u32 })
+            }
+        }
         "quit" | "exit" => Ok(ControlCmd::Quit),
         other => Err(format!("unknown command {other:?}")),
     }
@@ -152,11 +165,13 @@ pub(super) struct ControlState {
     pub lockstep: bool,
     /// (position byte, last guest frame) for a resting finger.
     pub touch: Option<(u8, u64)>,
+    /// (guest PC, hits left) whose registers are logged when reached.
+    pub traces: Vec<(u32, u32)>,
 }
 
 impl ControlState {
     pub fn new(rx: Receiver<ControlRequest>, lockstep: bool) -> Self {
-        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep, touch: None }
+        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep, touch: None, traces: Vec::new() }
     }
 }
 
