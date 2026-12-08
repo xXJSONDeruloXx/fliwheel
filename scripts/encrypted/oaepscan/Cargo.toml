@@ -1,0 +1,16 @@
+[package]
+name = "oaepscan"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sha1 = "0.10"
+sha2 = "0.10"
+memmap2 = "0.9"
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3
+
+# standalone tool, not a fliwheel workspace member
+[workspace]
