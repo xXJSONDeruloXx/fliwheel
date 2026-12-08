@@ -1,0 +1,8 @@
+wait 950
+press action 3; wait 100
+press action 3; wait 90
+press action 3; wait 15; press action 120; wait 150
+press action 3; wait 150
+press action 3; wait 30; wheel 3 5; wait 15; press action 3; wait 40
+wheel 3 5; wait 20
+shot D:/ipod/runs/su/replay_MODE.png
