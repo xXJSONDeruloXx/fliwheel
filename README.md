@@ -103,5 +103,7 @@ account <user-hex> <key-index> <32 hex digits>
 content <executable file name> <32 hex digits>
 ```
 
-The `user` and `key` values come from the executable's `.sinf`. A key is only
+`eapp` also opens `.ipg` packages directly (unpacked once into the local cache), and
+the library lists them beside `Games_RO` bundles. The `user` and `key` values come
+from the executable's `.sinf`. A key is only
 used if the result begins with the eApp magic.

@@ -13,6 +13,8 @@ use minifb::{Key, ScaleMode, Window, WindowOptions};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 use structopt::StructOpt;
 
+#[path = "../ipg.rs"]
+mod ipg;
 mod library;
 use library::run_library_ui;
 
@@ -325,6 +327,12 @@ fn main() -> DynResult<()> {
             return Err(error.into());
         }
         return Ok(());
+    };
+    // An `.ipg` is a zipped bundle: unpack it once into the cache and run that.
+    let bundle_dir = if ipg::is_ipg(&bundle_dir) {
+        ipg::unpack(&bundle_dir).map_err(|e| format!("{}: {}", bundle_dir.display(), e))?
+    } else {
+        bundle_dir
     };
 
     let mut system = Eapp::from_bundle_dir(&bundle_dir)?;

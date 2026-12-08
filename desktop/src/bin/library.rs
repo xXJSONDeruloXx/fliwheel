@@ -318,6 +318,23 @@ fn scan_root(root: &Path, games: &mut Vec<GameEntry>) {
         let path = entry.path();
         if path.is_dir() && is_bundle_dir(&path) {
             add_game(&path, &root, games);
+        } else if path.is_file()
+            && path
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("ipg"))
+                .unwrap_or(false)
+        {
+            // A packaged title, launched by path; `eapp` unpacks it.
+            let title = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            games.push(GameEntry {
+                id: "ipg".to_string(),
+                title,
+                bundle_dir: path.clone(),
+                source_root: root.clone(),
+            });
         }
     }
 }
