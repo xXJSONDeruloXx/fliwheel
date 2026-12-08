@@ -302,9 +302,11 @@ fn main() -> DynResult<()> {
     pretty_env_logger::formatted_builder()
         .filter(None, log::LevelFilter::Error)
         .filter(Some("fliwheel"), log::LevelFilter::Trace)
-        .filter(Some("EAPP_IMPORT"), log::LevelFilter::Info)
-        .filter(Some("EAPP_GL"), log::LevelFilter::Info)
-        .filter(Some("EAPP"), log::LevelFilter::Info)
+        // Per-call import and draw logging costs real frame time when a game
+        // is being played; RUST_LOG raises any of these for diagnostics.
+        .filter(Some("EAPP_IMPORT"), log::LevelFilter::Warn)
+        .filter(Some("EAPP_GL"), log::LevelFilter::Warn)
+        .filter(Some("EAPP"), log::LevelFilter::Warn)
         .filter(Some("armv4t_emu"), log::LevelFilter::Warn)
         .parse_filters(&std::env::var("RUST_LOG").unwrap_or_default())
         .init();
