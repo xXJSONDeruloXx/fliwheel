@@ -1019,11 +1019,7 @@ impl Eapp {
     pub fn from_bundle_dir(bundle_dir: impl AsRef<Path>) -> Result<Eapp, EappBuildError> {
         let bundle_dir = bundle_dir.as_ref().to_path_buf();
         let executable_path = find_game_executable(&bundle_dir)?;
-        let title = bundle_dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| executable_path.display().to_string());
+        let title = canonical_title(&bundle_dir, &executable_path);
         let metadata = EappMetadata {
             title,
             bundle_dir,
@@ -2061,11 +2057,7 @@ impl Eapp {
             && fliwheel_var("EAPP_ASYNC3_COMPLETE")
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false)
-            && self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("66666"))
+            && (self.metadata.title == "66666")
         {
             let mode = self.cpu.mode();
             let req = self.cpu.reg_get(mode, 4);
@@ -2538,6 +2530,17 @@ impl Eapp {
     }
 
     fn retail_gl_default(&self) -> bool {
+        // The live-GL inference path carries title-specific tuning for these
+        // eight; every other title, including any FairPlay title fliwheel has
+        // never seen, gets the API-faithful renderer.
+        !matches!(
+            self.metadata.title.as_str(),
+            "66666" | "AAAAA" | "14004" | "55555" | "44444" | "99999" | "12345" | "33333"
+        )
+    }
+
+    #[allow(dead_code)]
+    fn retail_gl_measured(&self) -> bool {
         // Titles whose live-GL inference is measurably wrong and which the
         // API-faithful renderer draws correctly.
         // Mini Golf: live GL drew the course layer upside down under an
@@ -8322,41 +8325,13 @@ impl Eapp {
             let complete = fliwheel_var("EAPP_ASYNC3_COMPLETE")
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false);
-            let is_tetris = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("66666"));
-            let is_texas = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("33333"));
-            let is_sudoku = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("50513"));
-            let is_sims = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("1500C") || p.contains("1500E"));
-            let is_royal = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("50514"));
-            let is_mspacman = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("14004"));
-            let is_lost = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("1B200"));
+            let is_tetris = (self.metadata.title == "66666");
+            let is_texas = (self.metadata.title == "33333");
+            let is_sudoku = (self.metadata.title == "50513");
+            let is_sims = (self.metadata.title == "1500C" || self.metadata.title == "1500E");
+            let is_royal = (self.metadata.title == "50514");
+            let is_mspacman = (self.metadata.title == "14004");
+            let is_lost = (self.metadata.title == "1B200");
             let is_vortex = self.metadata.title == "12345";
             let owner = args[0];
             let req = self.read_guest_u32(owner.wrapping_add(0x08)).unwrap_or(0);
@@ -8678,41 +8653,13 @@ impl Eapp {
             let complete = fliwheel_var("EAPP_ASYNC3_COMPLETE")
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false);
-            let is_tetris = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("66666"));
-            let is_texas = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("33333"));
-            let is_sudoku = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("50513"));
-            let is_sims = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("1500C") || p.contains("1500E"));
-            let is_royal = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("50514"));
-            let is_mspacman = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("14004"));
-            let is_lost = self
-                .metadata
-                .bundle_dir
-                .to_str()
-                .map_or(false, |p| p.contains("1B200"));
+            let is_tetris = (self.metadata.title == "66666");
+            let is_texas = (self.metadata.title == "33333");
+            let is_sudoku = (self.metadata.title == "50513");
+            let is_sims = (self.metadata.title == "1500C" || self.metadata.title == "1500E");
+            let is_royal = (self.metadata.title == "50514");
+            let is_mspacman = (self.metadata.title == "14004");
+            let is_lost = (self.metadata.title == "1B200");
             let is_mahjong = self.metadata.title == "77777";
             let is_vortex = self.metadata.title == "12345";
             let owner = args[0];
@@ -9270,41 +9217,13 @@ impl Eapp {
                 // callback before the render loop can advance to the next
                 // asynchronous asset.
                 let owner = args[3];
-                let is_lost = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("1B200"));
-                let is_tetris = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("66666"));
-                let is_texas = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("33333"));
-                let is_sudoku = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("50513"));
-                let is_sims = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("1500C") || p.contains("1500E"));
-                let is_royal = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("50514"));
-                let is_mspacman = self
-                    .metadata
-                    .bundle_dir
-                    .to_str()
-                    .map_or(false, |p| p.contains("14004"));
+                let is_lost = (self.metadata.title == "1B200");
+                let is_tetris = (self.metadata.title == "66666");
+                let is_texas = (self.metadata.title == "33333");
+                let is_sudoku = (self.metadata.title == "50513");
+                let is_sims = (self.metadata.title == "1500C" || self.metadata.title == "1500E");
+                let is_royal = (self.metadata.title == "50514");
+                let is_mspacman = (self.metadata.title == "14004");
                 let is_mahjong = self.metadata.title == "77777";
                 let is_vortex = self.metadata.title == "12345";
                 let tetris_complete = is_tetris
@@ -9826,11 +9745,7 @@ impl Eapp {
                                 bytes.len()
                             };
                             let n = bytes.len().min(requested_len);
-                            let is_sims = self
-                                .metadata
-                                .bundle_dir
-                                .to_str()
-                                .map_or(false, |p| p.contains("1500C") || p.contains("1500E"));
+                            let is_sims = (self.metadata.title == "1500C" || self.metadata.title == "1500E");
                             let zero_fill_sims_rserver = is_sims
                                 && fliwheel_var_os("EAPP_SIMS_ZERO_FILL_RSERVER").is_some()
                                 && host_path
@@ -9894,30 +9809,14 @@ impl Eapp {
                                 // reversed; default stays at 0 (golden). Set
                                 // FLIWHEEL_EAPP_ASYNC3_COMPLETE=1 to re-enable
                                 // the iteration-10 behavior for RE.
-                                let is_tetris = self
-                                    .metadata
-                                    .bundle_dir
-                                    .to_str()
-                                    .map_or(false, |p| p.contains("66666"));
-                                let is_texas = self
-                                    .metadata
-                                    .bundle_dir
-                                    .to_str()
-                                    .map_or(false, |p| p.contains("33333"));
+                                let is_tetris = (self.metadata.title == "66666");
+                                let is_texas = (self.metadata.title == "33333");
                                 let is_popcap =
                                     self.metadata.bundle_dir.to_str().map_or(false, |p| {
                                         p.contains("44444") || p.contains("55555")
                                     });
-                                let is_mspacman = self
-                                    .metadata
-                                    .bundle_dir
-                                    .to_str()
-                                    .map_or(false, |p| p.contains("14004"));
-                                let is_pacman = self
-                                    .metadata
-                                    .bundle_dir
-                                    .to_str()
-                                    .map_or(false, |p| p.contains("AAAAA"));
+                                let is_mspacman = (self.metadata.title == "14004");
+                                let is_pacman = (self.metadata.title == "AAAAA");
                                 let tetris_complete = is_tetris
                                     && fliwheel_var("EAPP_ASYNC3_COMPLETE")
                                         .map(|v| v == "1" || v == "true")
@@ -10564,11 +10463,7 @@ impl Eapp {
     /// default execution remains unchanged while the next scene contract is
     /// investigated.
     fn maybe_apply_sims_input_ready(&mut self) {
-        let is_sims = self
-            .metadata
-            .bundle_dir
-            .to_str()
-            .map_or(false, |p| p.contains("1500C") || p.contains("1500E"));
+        let is_sims = (self.metadata.title == "1500C" || self.metadata.title == "1500E");
         let enabled = is_sims
             && fliwheel_var("EAPP_SIMS_INPUT_READY")
                 .map(|v| v == "1" || v == "true")
@@ -10804,11 +10699,7 @@ impl Eapp {
     fn finish_bootstrap_entry(&mut self) {
         // Vortex-specific surface preallocation to prevent null pointer crashes.
         // Must run before first guest frame to set up container structures.
-        if self
-            .metadata
-            .bundle_dir
-            .to_str()
-            .map_or(false, |p| p.contains("12345"))
+        if (self.metadata.title == "12345")
         {
             if fliwheel_var_os("VORTEX_PR3_GL165").is_some() {
                 info!(target: "EAPP", "VORTEX: using PR #3 ordinal-165 contract");
@@ -13544,6 +13435,57 @@ fn make_controls(input_state: Arc<Mutex<EappInputState>>) -> EappBinds {
     }));
 
     controls
+}
+
+/// The id every title-specific rule is keyed on.
+///
+/// The scene-decrypted corpus renamed each bundle to a made-up id (`88888` for Mini Golf), and
+/// fliwheel's per-title knowledge is keyed on those. A purchased copy carries Apple's GUID instead
+/// (`88908`), so an executable that is byte-for-byte the same build as a scene title is mapped to
+/// that title's id. Rules hold build-specific addresses, so a different build of the same game is
+/// deliberately *not* mapped: it gets `fp-<executable stem>` and the generic retail paths.
+fn canonical_title(bundle_dir: &Path, executable_path: &Path) -> String {
+    const SCENE_BUILDS: &[(&str, &str)] = &[
+        ("twa_1_1_2864394", "11002"),
+        ("testprep_1_1_2966736", "11050"),
+        ("testprep_1_1_2966737", "11052"),
+        ("vortex_1_1_2563290", "12345"),
+        ("mspacman_1_1_2805293", "14004"),
+        ("simsbowling_1_1_3002478", "1500C"),
+        ("simspool_1_1_3023310", "1500E"),
+        ("lost_1_1_2917525", "1B200"),
+        ("molly_1_1_3028618", "1C300"),
+        ("holdem_1_1_2563291", "33333"),
+        ("zuma_1_1_2563298", "44444"),
+        ("sudoku_1_1_2703081", "50513"),
+        ("solitaire_1_1_2703086", "50514"),
+        ("bejeweled_1_1_2563296", "55555"),
+        ("tetris_1_1_2563292", "66666"),
+        ("mahjong_1_1_2563294", "77777"),
+        ("minigolf_1_1_2563296", "88888"),
+        ("cubis2_1_1_2563292", "99999"),
+        ("pacman_1_1_2563976", "AAAAA"),
+    ];
+    let dir_name = bundle_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    if SCENE_BUILDS.iter().any(|(_, id)| *id == dir_name) || dir_name == "11051" {
+        return dir_name;
+    }
+    let stem = executable_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if let Some((_, id)) = SCENE_BUILDS.iter().find(|(build, _)| *build == stem) {
+        return id.to_string();
+    }
+    if !stem.is_empty() {
+        return format!("fp-{}", stem);
+    }
+    dir_name
 }
 
 fn find_game_executable(bundle_dir: &Path) -> Result<PathBuf, EappBuildError> {

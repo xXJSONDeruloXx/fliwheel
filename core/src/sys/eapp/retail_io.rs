@@ -119,6 +119,16 @@ fn is_save_name(name: &str) -> bool {
 
 impl Eapp {
     pub(super) fn retail_async_default(&self) -> bool {
+        // Legacy completion paths exist only for the titles tuned against them;
+        // everything else (including unseen FairPlay titles) is RetailOS-faithful.
+        !matches!(
+            self.metadata.title.as_str(),
+            "66666" | "AAAAA" | "14004" | "55555" | "44444" | "99999" | "12345" | "33333"
+        )
+    }
+
+    #[allow(dead_code)]
+    fn retail_async_measured(&self) -> bool {
         // Titles whose loading is only reachable through the asynchronous
         // contract and which have no title-specific legacy completion path.
         matches!(
