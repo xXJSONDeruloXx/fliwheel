@@ -14,3 +14,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 armv4t_emu = { git = "https://github.com/daniel5151/armv4t_emu.git" }
+aes = "0.8"

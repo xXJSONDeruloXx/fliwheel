@@ -14,6 +14,7 @@ use chrono::{Datelike, Local, Timelike};
 use thiserror::Error;
 
 mod control;
+mod fairplay;
 mod gl_decode;
 mod gl_trace;
 mod live_gl;
@@ -13008,7 +13009,13 @@ impl TakeControls for Eapp {
 
 impl EappImage {
     pub fn load(metadata: EappMetadata) -> Result<EappImage, EappBuildError> {
-        let image = fs::read(&metadata.executable_path)?;
+        let mut image = fs::read(&metadata.executable_path)?;
+        if !fairplay::is_plaintext(&image) {
+            // A purchased title: decrypt it in memory with the user's own keys.
+            image = fairplay::decrypt_executable(&metadata.executable_path, &image)
+                .map_err(EappBuildError::InvalidImage)?;
+            info!(target: "EAPP", "decrypted FairPlay executable {}", metadata.executable_path.display());
+        }
         let header = parse_eapp_header(&image)?;
         let imports = parse_import_modules(&image, header.imports_addr)?;
         Ok(EappImage {

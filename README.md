@@ -90,3 +90,18 @@ listed in [`docs/FLIWHEEL_BASELINE.md`](docs/FLIWHEEL_BASELINE.md). The
 firmware/ARM/RetailOS path. The `ipod-games` and DRM repositories provide
 format, ABI, and authorization context; they are references, not vendored
 dependencies.
+
+## Purchased (FairPlay) titles
+
+A bundle whose executable is still encrypted is decrypted in memory at load
+time with the user's own keys. fliwheel ships no keys. Put them in
+`FLIWHEEL_KEYS` or `%APPDATA%\fliwheel\keys.txt` (`$XDG_DATA_HOME/fliwheel/keys.txt`
+elsewhere), one per line:
+
+```text
+account <user-hex> <key-index> <32 hex digits>
+content <executable file name> <32 hex digits>
+```
+
+The `user` and `key` values come from the executable's `.sinf`. A key is only
+used if the result begins with the eApp magic.
