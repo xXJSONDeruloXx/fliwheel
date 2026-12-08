@@ -781,6 +781,7 @@ pub struct Eapp {
     /// Minimum wall time per guest frame for headed play; `None` runs flat out.
     frame_period: Option<std::time::Duration>,
     last_frame_at: Option<Instant>,
+    virtual_clock_last: u64,
     next_async_file_handle: u32,
     /// Synthetic handles returned by the legacy `Filesytem:0` open call.
     /// These are kept separate from direct AsyncFileIO handles because the
@@ -1180,6 +1181,7 @@ impl Eapp {
             control: None,
             frame_period: None,
             last_frame_at: None,
+            virtual_clock_last: 0,
             next_async_file_handle: 1,
             filesystem_open_files: HashMap::new(),
             next_filesystem_handle: 1,
@@ -10185,12 +10187,29 @@ impl Eapp {
         1
     }
 
+    /// Frame-locked guest time: always under lockstep control, and on request
+    /// (`FLIWHEEL_VIRTUAL_CLOCK=1`) for reproducible scripted runs.
+    fn virtual_clock(&self) -> bool {
+        if let Ok(v) = fliwheel_var("VIRTUAL_CLOCK") {
+            return v == "1" || v == "true";
+        }
+        self.control.as_ref().is_some_and(|c| c.lockstep)
+    }
+
     fn handle_misc9_time_api(&mut self, args: [u32; 4]) -> u32 {
         self.misc9_time_diag_count = self.misc9_time_diag_count.wrapping_add(1);
         let before = self.read_guest_u32(args[0]).unwrap_or(0xffff_ffff);
         let host_us = if let Some(step) = self.misc9_fixed_step {
             self.misc9_fixed_clock = self.misc9_fixed_clock.wrapping_add(step);
             self.misc9_fixed_clock as u64
+        } else if self.virtual_clock() {
+            // Guest time advances with guest frames (30 per second), so holds and timers mean
+            // the same thing however fast or slow the host runs. Strictly monotonic within a
+            // frame because titles divide by the delta between two polls.
+            let base = self.frame_counter.saturating_mul(33_333);
+            let next = base.max(self.virtual_clock_last + 1);
+            self.virtual_clock_last = next;
+            next
         } else {
             self.host_start.elapsed().as_micros() as u64
         };
