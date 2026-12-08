@@ -1,6 +1,6 @@
 # Mini Golf (Bundle 88888)
 
-**Status:** ⚠️ LOADING SCREEN ONLY | **Evidence:** scripted probe reaches a progress outline but no course/menu scene | **Engine:** Tetris Runtime
+**Status:** 🟡 MENUS + HOLE 1 RENDER | **Evidence:** [retail AsyncFileIO report](../game_tests/20261208_retail_async_io.md) reaches name entry, main menu and hole 1 | **Engine:** RetailOS AsyncFileIO model
 
 ## Quick Start
 ```bash

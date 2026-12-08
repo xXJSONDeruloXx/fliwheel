@@ -30,3 +30,4 @@ docs/game_tests/*_decrypted_games.md
 !docs/game_tests/20260825_hle_baseline.md
 *.ipg
 *.ipsw
+/target-dev

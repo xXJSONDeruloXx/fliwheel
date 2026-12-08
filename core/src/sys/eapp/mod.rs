@@ -17,6 +17,7 @@ mod gl_decode;
 mod gl_trace;
 mod live_gl;
 mod rasterizer;
+mod retail_io;
 mod usse;
 pub use gl_decode::{
     bytes_from_snapshot, decode_fixed_16_16, first_frame, fixed_words_from_snapshot,
@@ -742,6 +743,8 @@ pub struct Eapp {
     /// same ordinal numbers for its pause-menu save store that Tetris uses for
     /// direct reads, so keep write position separate from the read path.
     async_file_offsets: HashMap<u32, usize>,
+    /// RetailOS-faithful AsyncFileIO state; see `retail_io`.
+    retail_io: retail_io::RetailAsyncIo,
     next_async_file_handle: u32,
     /// Synthetic handles returned by the legacy `Filesytem:0` open call.
     /// These are kept separate from direct AsyncFileIO handles because the
@@ -1140,6 +1143,7 @@ impl Eapp {
             async_pending_requests: HashSet::new(),
             async_open_files: HashMap::new(),
             async_file_offsets: HashMap::new(),
+            retail_io: Default::default(),
             next_async_file_handle: 1,
             filesystem_open_files: HashMap::new(),
             next_filesystem_handle: 1,
@@ -7942,6 +7946,11 @@ impl Eapp {
     }
 
     fn handle_async_file_io_import(&mut self, ordinal: u32, args: [u32; 4]) -> u32 {
+        if self.retail_async_enabled() {
+            if let Some(ret) = self.handle_retail_async_import(ordinal, args) {
+                return ret;
+            }
+        }
         // Direct file-handle read path. Tetris reaches this after a Menu input:
         // wrapper 0x609c calls AsyncFileIO:14(handle, buffer, len) after
         // wrapper 0x6068 opened `prefs.sav` with ordinal 12. Earlier emulation

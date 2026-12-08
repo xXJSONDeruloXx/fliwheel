@@ -1,0 +1,493 @@
+//! RetailOS-faithful `AsyncFileIO` model.
+//!
+//! The firmware accepts each operation, returns non-zero, and calls the
+//! game's completion `callback(request, context)` later, from the eApp task's
+//! frame pump. A synchronous answer, whatever it returns, leaves titles wedged
+//! on their first loading screen. This module performs each operation at once
+//! on the host and queues the completion for the existing between-frame
+//! callback dispatcher.
+//!
+//! The request layout and the behaviour of every entry follow the measured
+//! reference implementation (siggifly `eapp-loader` `Stub::AsyncOpen`,
+//! `AsyncOp`, `AsyncRead`, and the DogParty recomps' `async_file.cpp`, which
+//! were checked against Apple's own `osos` implementations):
+//!
+//! | ordinal | entry | request in |
+//! | --- | --- | --- |
+//! | 0 | open(mode, path, reading, request) | r3 |
+//! | 1 | close / generic operation | r0 |
+//! | 2 | perform: read, seek or skip by the op byte | r0 |
+//! | 3 | open(mode, path, request) | r2 |
+//! | 4 | generic operation | r2 |
+//! | 12/14/16 | store open / close / write (synchronous) | — |
+//!
+//! It is enabled per title with `FLIWHEEL_EAPP_ASYNC_MODEL=retail|legacy`; the
+//! default list is in [`Eapp::retail_async_default`].
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+use super::{fliwheel_var, Eapp, PendingGuestCall, StagedFile, SAVE_DIR};
+
+const REQ_OPERATION: u32 = 0x04;
+const REQ_FILE_OBJECT: u32 = 0x08;
+const REQ_SEEK_OFFSET: u32 = 0x0c;
+const REQ_SEEK_WHENCE: u32 = 0x10;
+const REQ_BUFFER: u32 = 0x14;
+const REQ_LENGTH: u32 = 0x18;
+const REQ_STATUS: u32 = 0x20;
+const REQ_SIZE_RESULT: u32 = 0x24;
+const REQ_POSITION_RESULT: u32 = 0x28;
+const REQ_HANDLE: u32 = 0x2c;
+const REQ_CALLBACK: u32 = 0x34;
+const REQ_CONTEXT: u32 = 0x38;
+const FILE_OBJECT_RESULT: u32 = 0x08;
+
+const OP_READ: u8 = 4;
+const OP_SEEK: u8 = 5;
+const OPEN_MODE_WRITE: u32 = 1;
+const STATUS_OK: u32 = 0;
+const STATUS_FAILED: u32 = !0;
+const MAX_TRANSFER: u32 = 1 << 24;
+
+const STORE_OK: u32 = 0;
+const STORE_REFUSED: u32 = 8;
+
+#[derive(Debug)]
+struct OpenFile {
+    bytes: Vec<u8>,
+    position: usize,
+    path: PathBuf,
+    name: String,
+    writing: bool,
+    written: bool,
+}
+
+#[derive(Debug, Default)]
+struct StoreEntry {
+    name: String,
+    bytes: Vec<u8>,
+    open: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct RetailAsyncIo {
+    files: Vec<OpenFile>,
+    handle_by_object: HashMap<u32, u32>,
+    store: Vec<StoreEntry>,
+    /// Lower-cased file name -> host path, for every file under the bundle.
+    index: Option<HashMap<String, PathBuf>>,
+    pub(super) ops: u64,
+}
+
+/// Saved-game names live in the save directory rather than the bundle. The
+/// titles open a save with write mode whether they mean to read it or write
+/// it, so a save is always opened to be read and only replaced by a
+/// transfer that actually brings bytes.
+fn is_save_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    if base == "savefile.dat" || base == "prefs" || base.ends_with(".dat") && base.contains("save")
+    {
+        return true;
+    }
+    match base.rfind(".sav") {
+        Some(dot) => base[dot + 4..].bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+impl Eapp {
+    pub(super) fn retail_async_default(&self) -> bool {
+        // Titles whose loading is only reachable through the asynchronous
+        // contract and which have no title-specific legacy completion path.
+        matches!(
+            self.metadata.title.as_str(),
+            "88888" | "11002" | "11050" | "11051" | "11052" | "1C300"
+        )
+    }
+
+    pub(super) fn retail_async_enabled(&self) -> bool {
+        match fliwheel_var("EAPP_ASYNC_MODEL").as_deref() {
+            Ok("retail") => true,
+            Ok("legacy") => false,
+            _ => self.retail_async_default(),
+        }
+    }
+
+    fn retail_index(&mut self) -> &HashMap<String, PathBuf> {
+        if self.retail_io.index.is_none() {
+            let mut index = HashMap::new();
+            let mut pending = vec![self.metadata.bundle_dir.clone()];
+            while let Some(dir) = pending.pop() {
+                let Ok(entries) = fs::read_dir(&dir) else { continue };
+                let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for path in entries {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if path.is_dir() {
+                        if !name.starts_with('.') {
+                            pending.push(path);
+                        }
+                    } else {
+                        index.entry(name.to_ascii_lowercase()).or_insert(path);
+                    }
+                }
+            }
+            self.retail_io.index = Some(index);
+        }
+        self.retail_io.index.as_ref().unwrap()
+    }
+
+    /// Find a resource: the exact relative path first (titles ship localized
+    /// files with the same leaf name in several directories), then the leaf
+    /// name anywhere under the bundle, ignoring case.
+    fn retail_find(&mut self, name: &str) -> Option<PathBuf> {
+        if let Some(found) = self.resolve_bundle_path(name) {
+            if found.is_file() {
+                return Some(found);
+            }
+        }
+        let rel = name.replace('\\', "/");
+        let leaf = rel.rsplit('/').next().unwrap_or(&rel).to_ascii_lowercase();
+        if leaf.is_empty() {
+            return None;
+        }
+        self.retail_index().get(&leaf).cloned()
+    }
+
+    fn retail_save_path(&self, name: &str) -> PathBuf {
+        let rel = name
+            .replace('\\', "/")
+            .trim_start_matches('/')
+            .replace("..", "_");
+        self.metadata.bundle_dir.join(SAVE_DIR).join(rel)
+    }
+
+    fn retail_register(&mut self, file: OpenFile) -> u32 {
+        self.retail_io.files.push(file);
+        self.retail_io.files.len() as u32
+    }
+
+    fn retail_file(&mut self, handle: u32) -> Option<&mut OpenFile> {
+        if handle == 0 {
+            return None;
+        }
+        self.retail_io.files.get_mut(handle as usize - 1)
+    }
+
+    fn retail_queue_completion(&mut self, req: u32) {
+        let cb = self.read_guest_u32(req.wrapping_add(REQ_CALLBACK)).unwrap_or(0);
+        let ctx = self.read_guest_u32(req.wrapping_add(REQ_CONTEXT)).unwrap_or(0);
+        self.retail_io.ops += 1;
+        if cb == 0 {
+            debug!(target: "EAPP_IMPORT", "retail async req={:#010x} has no callback", req);
+            return;
+        }
+        self.async_pending_requests.insert(req);
+        self.pending_guest_calls.push_back(PendingGuestCall {
+            pc: cb,
+            arg0: req,
+            arg1: ctx,
+            arg2: 0,
+            arg3: 0,
+        });
+    }
+
+    fn retail_read_into_guest(&mut self, handle: u32, buffer: u32, length: u32) -> u32 {
+        let Some(file) = self.retail_file(handle) else { return 0 };
+        let start = file.position.min(file.bytes.len());
+        let count = (length as usize).min(file.bytes.len() - start);
+        let chunk = file.bytes[start..start + count].to_vec();
+        file.position = start + count;
+        let path = file.path.clone();
+        if count > 0 && self.write_guest_bytes(buffer, &chunk) {
+            self.staged_file_generation = self.staged_file_generation.wrapping_add(1);
+            self.staged_files.insert(
+                buffer,
+                StagedFile {
+                    generation: self.staged_file_generation,
+                    payload_addr: buffer,
+                    len: count as u32,
+                    offset: start,
+                    host_path: path,
+                },
+            );
+        }
+        count as u32
+    }
+
+    fn retail_write_from_guest(&mut self, handle: u32, buffer: u32, length: u32) -> u32 {
+        if buffer == 0 || length == 0 || length >= MAX_TRANSFER {
+            return 0;
+        }
+        let Some(data) = self.read_guest_bytes(buffer, length as usize) else { return 0 };
+        let Some(file) = self.retail_file(handle) else { return 0 };
+        if !file.written {
+            file.written = true;
+            file.bytes.truncate(file.position);
+        }
+        let end = file.position + data.len();
+        if end > file.bytes.len() {
+            file.bytes.resize(end, 0);
+        }
+        file.bytes[file.position..end].copy_from_slice(&data);
+        file.position = end;
+        let (path, bytes) = (file.path.clone(), file.bytes.clone());
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match fs::write(&path, &bytes) {
+            Ok(()) => length,
+            Err(err) => {
+                warn!(target: "EAPP_IMPORT", "retail async write {} failed: {}", path.display(), err);
+                0
+            }
+        }
+    }
+
+    fn retail_open(&mut self, mode: u32, path_ptr: u32, req: u32) -> u32 {
+        let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
+        let save = is_save_name(&name);
+        let writing = mode & 0xff == OPEN_MODE_WRITE && !save;
+        let host = if save {
+            let p = self.retail_save_path(&name);
+            Some(p)
+        } else if writing {
+            Some(
+                self.retail_find(&name)
+                    .unwrap_or_else(|| self.retail_save_path(&name)),
+            )
+        } else {
+            self.retail_find(&name)
+        };
+        let handle = match host {
+            Some(path) => {
+                let bytes = fs::read(&path).unwrap_or_default();
+                if !save && !writing && !path.is_file() {
+                    0
+                } else {
+                    self.note_audio_asset_path(&path);
+                    self.retail_register(OpenFile {
+                        bytes,
+                        position: 0,
+                        path,
+                        name: name.clone(),
+                        writing,
+                        written: false,
+                    })
+                }
+            }
+            None => 0,
+        };
+        let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
+        if handle == 0 {
+            info!(target: "EAPP_IMPORT", "retail open {:?} mode={} req={:#010x} -> MISS", name, mode & 0xff, req);
+            self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_FAILED);
+            self.retail_queue_completion(req);
+            return 0;
+        }
+        if obj != 0 {
+            self.retail_io.handle_by_object.insert(obj, handle);
+        }
+        self.write_guest_u32(req.wrapping_add(REQ_HANDLE), handle);
+        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
+        if writing && buffer != 0 && length != 0 {
+            self.retail_write_from_guest(handle, buffer, length);
+        }
+        let has_destination = buffer != 0 && length != 0;
+        let mut result = 0;
+        if !writing && has_destination {
+            // An open carrying a destination buffer is the load; rewind so
+            // a title that opens this way and then reads still sees it all.
+            result = self.retail_read_into_guest(handle, buffer, length);
+            if let Some(file) = self.retail_file(handle) {
+                file.position = 0;
+            }
+            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
+        } else if has_destination {
+            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), 0);
+        } else {
+            result = self.retail_file(handle).map_or(0, |f| f.bytes.len() as u32);
+        }
+        if obj != 0 {
+            self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), result);
+        }
+        self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
+        info!(
+            target: "EAPP_IMPORT",
+            "retail open {:?} mode={} req={:#010x} obj={:#010x} buf={:#010x} len={} -> handle {} result={}",
+            name, mode & 0xff, req, obj, buffer, length, handle, result
+        );
+        self.retail_queue_completion(req);
+        handle
+    }
+
+    fn retail_operation(&mut self, req: u32) -> u32 {
+        self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
+        self.retail_queue_completion(req);
+        1
+    }
+
+    fn retail_perform(&mut self, req: u32) -> u32 {
+        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
+        let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
+        let op = self.read_guest_u8(req.wrapping_add(REQ_OPERATION)).unwrap_or(0);
+        let handle = self.retail_io.handle_by_object.get(&obj).copied().unwrap_or(0);
+        let to_file = self.retail_file(handle).is_some_and(|f| f.writing);
+        let got = if handle == 0 {
+            0
+        } else if op == OP_SEEK {
+            let offset = self.read_guest_u32(req.wrapping_add(REQ_SEEK_OFFSET)).unwrap_or(0) as i32;
+            let whence = self.read_guest_u8(req.wrapping_add(REQ_SEEK_WHENCE)).unwrap_or(0);
+            let at = self.retail_file(handle).map_or(0, |f| {
+                let size = f.bytes.len() as i64;
+                let base = match whence {
+                    1 => f.position as i64,
+                    2 => size,
+                    _ => 0,
+                };
+                f.position = (base + offset as i64).clamp(0, size) as usize;
+                f.position as u32
+            });
+            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            0
+        } else if to_file {
+            let n = self.retail_write_from_guest(handle, buffer, length);
+            let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
+            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            n
+        } else if op == OP_READ {
+            let n = self.retail_read_into_guest(handle, buffer, length);
+            let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
+            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            n
+        } else if buffer == 0 && length > 0 {
+            self.retail_file(handle).map_or(0, |f| {
+                let moved = (length as usize).min(f.bytes.len().saturating_sub(f.position));
+                f.position += moved;
+                moved as u32
+            })
+        } else {
+            self.retail_read_into_guest(handle, buffer, length)
+        };
+        if obj != 0 {
+            self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), got);
+        }
+        if op != OP_SEEK {
+            // RetailOS's worker (`0x001e3788` table: op 3 `0x001e3d90`, op 4
+            // `0x001e3e2c`) stores the transferred byte count at +0x24.
+            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), got);
+        }
+        let ok = op == OP_SEEK || length == 0 || (got == length && got > 0);
+        debug!(
+            target: "EAPP_IMPORT",
+            "retail perform req={:#010x} op={} handle={} buf={:#010x} len={} -> {} ok={}",
+            req, op, handle, buffer, length, got, ok
+        );
+        self.write_guest_u32(
+            req.wrapping_add(REQ_STATUS),
+            if ok { STATUS_OK } else { STATUS_FAILED },
+        );
+        self.retail_queue_completion(req);
+        got
+    }
+
+    fn retail_store_open(&mut self, path_ptr: u32, record: u32) -> u32 {
+        let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
+        if name.is_empty() {
+            return STORE_REFUSED;
+        }
+        let slot = match self.retail_io.store.iter().position(|e| !e.open) {
+            Some(i) => i,
+            None => {
+                self.retail_io.store.push(StoreEntry::default());
+                self.retail_io.store.len() - 1
+            }
+        };
+        self.retail_io.store[slot] = StoreEntry { name: name.clone(), bytes: Vec::new(), open: true };
+        if record != 0 {
+            self.write_guest_u32(record, slot as u32 + 1);
+        }
+        info!(target: "EAPP_IMPORT", "retail store open {:?} -> {}", name, slot + 1);
+        STORE_OK
+    }
+
+    fn retail_store_write(&mut self, handle: u32, data: u32, size: u32) -> u32 {
+        if handle == 0 || data == 0 || size == 0 || size > MAX_TRANSFER {
+            return STORE_REFUSED;
+        }
+        let Some(bytes) = self.read_guest_bytes(data, size as usize) else { return STORE_REFUSED };
+        match self.retail_io.store.get_mut(handle as usize - 1) {
+            Some(entry) if entry.open => {
+                entry.bytes.extend_from_slice(&bytes);
+                STORE_OK
+            }
+            _ => STORE_REFUSED,
+        }
+    }
+
+    fn retail_store_close(&mut self, handle: u32) -> u32 {
+        let Some(entry) = handle
+            .checked_sub(1)
+            .and_then(|i| self.retail_io.store.get_mut(i as usize))
+            .filter(|e| e.open)
+        else {
+            return STORE_REFUSED;
+        };
+        entry.open = false;
+        let name = entry.name.clone();
+        let bytes = std::mem::take(&mut entry.bytes);
+        if bytes.is_empty() {
+            return STORE_OK;
+        }
+        let path = self.retail_save_path(&name);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match fs::write(&path, &bytes) {
+            Ok(()) => {
+                info!(target: "EAPP_IMPORT", "retail store commit {} ({} bytes)", path.display(), bytes.len());
+                STORE_OK
+            }
+            Err(_) => STORE_REFUSED,
+        }
+    }
+
+    pub(super) fn handle_retail_async_import(&mut self, ordinal: u32, args: [u32; 4]) -> Option<u32> {
+        let ret = match ordinal {
+            0 => self.retail_open(args[0], args[1], args[3]),
+            3 => self.retail_open(args[0], args[1], args[2]),
+            1 => self.retail_operation(args[0]),
+            4 => self.retail_operation(args[2]),
+            2 => self.retail_perform(args[0]),
+            12 => self.retail_store_open(args[1], args[2]),
+            14 => self.retail_store_close(args[0]),
+            16 => self.retail_store_write(args[0], args[1], args[2]),
+            _ => return None,
+        };
+        Some(ret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_save_name;
+
+    #[test]
+    fn recognizes_save_names() {
+        for name in ["jdmgp.sav", "lost.sav0", "savefile.dat", "options.sav"] {
+            assert!(is_save_name(name), "{}", name);
+        }
+        for name in ["jdmgsheets0", "c00bank/0.wav", "rserver.bin", "main.rlb"] {
+            assert!(!is_save_name(name), "{}", name);
+        }
+    }
+}
