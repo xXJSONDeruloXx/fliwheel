@@ -85,16 +85,27 @@ def main():
                     faces[c] = f
             step()
         pos = list(faces)
+        # Two sightings of one tile (its box differs by a pixel or two while a
+        # neighbour animates) must not pair with each other.
         cands = sorted(
             (diff(faces[pos[a]], faces[pos[b]]), pos[a], pos[b])
             for a in range(len(pos))
             for b in range(a + 1, len(pos))
+            if abs(pos[a][0] - pos[b][0]) >= 8 or abs(pos[a][1] - pos[b][1]) >= 8
         )
         print(f'pair {p}: {len(pos)} selectable tiles, closest {[round(c[0], 1) for c in cands[:4]]}', flush=True)
         if not cands or cands[0][0] > SAME_FACE:
             break
         _, a, b = cands[0]
-        if not go_to(a) or not (ctl('press action 3') or True) or not (ctl('wait 10') or True) or not go_to(b):
+        ok = go_to(a)
+        if ok:
+            ctl('press action 3')
+            ctl('wait 10')
+            ok = go_to(b)
+            if not ok and go_to(a):
+                ctl('press action 3')  # put the first tile back
+                ctl('wait 10')
+        if not ok:
             # A scan can still catch the board mid-animation: look again.
             fails += 1
             print('  could not reach a pair; rescanning', flush=True)
