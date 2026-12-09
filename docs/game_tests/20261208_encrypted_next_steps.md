@@ -103,3 +103,11 @@ exchange).
 To progress: capture the handshake and the whole call sequence from iTunes 12 during playback of a DRM'd track
 (`D:\ipod\vmshare\2_protected.m4p`, `3_payload.m4p`) with a hook installed before iTunes initialises CoreFP, including
 the pointed-to buffers, then diff it against the host's calls.
+
+## Update: guest CoreFP capture harness (route 3)
+
+- A Frida hook that logs every CoreFP export call with full buffers works in the guest iTunes 12 (inject while iTunes runs, dump the log over COM1 to a host file).
+- The iTunes startup handshake (WIn9UJ86JKdV4dM with an 1101-byte Apple certificate, then f4419e34 open-keystore) was captured; both calls return an error code in this guest, so it is not yet the successful key exchange.
+- Attaching after startup only shows the iPod status polling (selectors 4a74424f, 72694d76, 91f427df); opening a protected .m4p or plugging the fake iPod did not yet trigger a track-init or authenticate exchange.
+- iTunes in the guest runs elevated: a non-elevated frida cannot see it, and spawning it elevated under frida makes it fail with error -42408.
+- Next: find the iTunes action that makes it call 66eb8880 / e02fb955 (a real protected playback or sync with an authorized account), then replay the captured response in fphost.
