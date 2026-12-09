@@ -39,7 +39,10 @@ def main():
             print(hmp(f, f"sendkey {k}"))
             time.sleep(0.15)
     elif op == "type":
-        m = {" ": "spc", ".": "dot", "-": "minus", "/": "slash", "\\": "backslash", ":": "shift-semicolon", "_": "shift-minus"}
+        m = {" ": "spc", ".": "dot", "-": "minus", "/": "slash", "\\": "backslash", ":": "shift-semicolon", "_": "shift-minus",
+             "%": "shift-5", "@": "shift-2", "(": "shift-9", ")": "shift-0", "&": "shift-7",
+             '"': "shift-apostrophe", ">": "shift-dot", "<": "shift-comma", "=": "equal",
+             ",": "comma", ";": "semicolon", "'": "apostrophe", "*": "shift-8", "|": "shift-backslash"}
         for ch in sys.argv[2]:
             k = m.get(ch, ch)
             if ch.isupper():
