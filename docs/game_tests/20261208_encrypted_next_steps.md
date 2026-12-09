@@ -41,3 +41,26 @@ not answer a status message sent at about 21:20.
 2. Run the title: `eapp <bundle> --headless --control 127.0.0.1:7777`.
 3. A correct key makes the executable load; a wrong one leaves it ciphertext and the loader refuses it.
 4. Drive it like the others (see the README's control section) and add a row and evidence to the matrix.
+
+## Update (late evening): host-side CoreFP experiments
+
+Work lives in `D:\ipod\drmwork\corefp32` (`fphost`, a Rust driver for requiem's protocol; the store copy in `sc/latest`
+stays pristine, every run uses a fresh copy).
+
+- **The store is not wiped by CoreFP 2.12.8 (x64), as long as the machine id matches.** Machine id = md5 over
+  `"cache-controlEthernet"`, md5(volume serial `C20E7ED7`)[..4], md5(BIOS multi-sz)[..4], md5(CPU name)[..4],
+  md5(`SC Info.txt`)[..4], where BIOS is `BOCHS  - 1\0 0.0.0\0 EDK II - 10000\0` plus one extra trailing NUL and the CPU
+  string is `QEMU Virtual CPU version 2.5+` plus one NUL. Exactly one of 48 variants keeps `SC Info.sidb`/`.sidn`
+  intact. It is `fphost --bios-nul2 1` (the flag needs a dummy value). The earlier wipes were a wrong machine id, not the
+  macOS shim; the `--probe` sweep must run one variant per process (`--variant N`), because a second `LoadLibrary` in one
+  process fails.
+- **CoreFP 2.2.19 (x86)** completes requiem's whole authentication but cannot read the 7.0xb store (it rewrites `sidb`
+  from 231086 to 285 bytes) and then fails at track init.
+- **CoreFP 2.12.8 (x64)** reads the store, accepts the `.sinf` of all tested accounts and returns the 36-byte challenge,
+  then rejects requiem's challenge response (opcode `e02fb955`) for every account. The Windows AES key and IV in
+  requiem are per-build constants (its macOS key differs), and they are not plain bytes in either DLL. A scan of the
+  process for AES-128 key schedules (forward and reversed) during the call finds none, so 2.12.8's verifier does not
+  expose its key in a standard schedule.
+
+Remaining unknown: the response key/format for 2.12.8. If it is found, `fphost` decrypts game executables directly with
+no key extraction at all.
