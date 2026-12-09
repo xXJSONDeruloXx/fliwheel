@@ -107,15 +107,19 @@ def main():
         # Identical faces first. When none is left (flowers and seasons match
         # any of their kind), try the closest-looking pairs: a wrong pick only
         # moves the selection, so a failed attempt costs time and nothing else.
-        tries = cands[:3] if cands[0][0] <= SAME_FACE else cands[:TRIES]
+        tries = cands[:TRIES]
         cleared = False
         before_all = counter(shot())
         for _, a, b in tries:
             # `pending` is the tile left selected by the last pick; picking the
             # other half of a pair against it is the attempt itself.
             first, second = (b, a) if near(pending, b) else (a, b)
+            if os.environ.get('MAHJONG_VERBOSE'):
+                print(f'    try {first} then {second} (pending {pending})', flush=True)
             if not near(pending, first):
                 if not go_to(first):
+                    if os.environ.get('MAHJONG_VERBOSE'):
+                        print('    could not reach first', flush=True)
                     break
                 ctl('press action 3')
                 ctl('wait 10')
