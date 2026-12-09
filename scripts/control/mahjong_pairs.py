@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageStat
 
 CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
 HIGHLIGHT = ((255, 206, 0), (206, 0, 41))  # the cursor frame's two colours
+TRIES = 10  # pairs to try when no two faces are identical
 SAME_FACE = 8.0  # mean RGB difference; identical faces measure under 1, different ones over 50
 
 
@@ -65,6 +66,12 @@ def main():
             im, c = im2, c2
         return im, c
 
+    def counter(im):
+        return im.crop((205, 220, 245, 238))
+
+    def near(x, y):
+        return x is not None and y is not None and abs(x[0] - y[0]) <= 2 and abs(x[1] - y[1]) <= 2
+
     def go_to(target, limit=60):
         for _ in range(limit):
             c = settled()[1]
@@ -75,6 +82,7 @@ def main():
 
     fails = 0
     p = 0
+    pending = None
     while p < pairs:
         faces = {}
         for _ in range(30):
@@ -94,29 +102,43 @@ def main():
             if abs(pos[a][0] - pos[b][0]) >= 8 or abs(pos[a][1] - pos[b][1]) >= 8
         )
         print(f'pair {p}: {len(pos)} selectable tiles, closest {[round(c[0], 1) for c in cands[:4]]}', flush=True)
-        if not cands or cands[0][0] > SAME_FACE:
+        if not cands:
             break
-        _, a, b = cands[0]
-        ok = go_to(a)
-        if ok:
-            ctl('press action 3')
-            ctl('wait 10')
-            ok = go_to(b)
-            if not ok and go_to(a):
-                ctl('press action 3')  # put the first tile back
+        # Identical faces first. When none is left (flowers and seasons match
+        # any of their kind), try the closest-looking pairs: a wrong pick only
+        # moves the selection, so a failed attempt costs time and nothing else.
+        tries = cands[:3] if cands[0][0] <= SAME_FACE else cands[:TRIES]
+        cleared = False
+        before_all = counter(shot())
+        for _, a, b in tries:
+            # `pending` is the tile left selected by the last pick; picking the
+            # other half of a pair against it is the attempt itself.
+            first, second = (b, a) if near(pending, b) else (a, b)
+            if not near(pending, first):
+                if not go_to(first):
+                    break
+                ctl('press action 3')
                 ctl('wait 10')
-        if not ok:
-            # A scan can still catch the board mid-animation: look again.
+                pending = first
+            if not go_to(second):
+                pending = None
+                break
+            ctl('press action 3')
+            ctl('wait 40')
+            pending = second
+            if diff(counter(shot()), before_all) > 6:
+                cleared = True
+                pending = None
+                break
+        if not cleared:
             fails += 1
-            print('  could not reach a pair; rescanning', flush=True)
-            if fails >= 4:
+            print('  no pair cleared; rescanning', flush=True)
+            if fails >= 3:
                 break
             continue
         fails = 0
-        ctl('press action 3')
-        ctl('wait 40')
         shot().save(os.path.join(out, 'pair_%02d.png' % p))
-        print(f'  selected {a} and {b}', flush=True)
+        print(f'  cleared a pair ({a} and {b})', flush=True)
         p += 1
 
 
