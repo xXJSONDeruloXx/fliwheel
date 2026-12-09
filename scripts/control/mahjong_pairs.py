@@ -18,6 +18,7 @@ from PIL import Image, ImageChops, ImageStat
 CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
 HIGHLIGHT = ((255, 206, 0), (206, 0, 41))  # the cursor frame's two colours
 TRIES = 10  # pairs to try when no two faces are identical
+MAX_SHUFFLES = 4  # in-game shuffles allowed when no free pair is left
 SAME_FACE = 8.0  # mean RGB difference; identical faces measure under 1, different ones over 50
 
 
@@ -69,6 +70,29 @@ def main():
     def counter(im):
         return im.crop((205, 220, 245, 238))
 
+    def top_button(im):
+        """x of the highlighted top button (undo, hint, shuffle from left to right), or None."""
+        px = im.load()
+        pts = [x for y in range(0, 24) for x in range(100, 215) if px[x, y] in HIGHLIGHT]
+        return sum(pts) / len(pts) if len(pts) >= 12 else None
+
+    def shuffle():
+        """Walk the cursor onto the rightmost top button and press it."""
+        for _ in range(60):
+            if top_button(shot()) is not None:
+                break
+            step()
+        else:
+            return False
+        for _ in range(6):
+            x = top_button(shot())
+            if x is not None and x > 170:
+                ctl('press action 3')
+                ctl('wait 150')
+                return True
+            step()
+        return False
+
     def near(x, y):
         return x is not None and y is not None and abs(x[0] - y[0]) <= 2 and abs(x[1] - y[1]) <= 2
 
@@ -81,6 +105,7 @@ def main():
         return False
 
     fails = 0
+    shuffles = 0
     p = 0
     pending = None
     while p < pairs:
@@ -137,6 +162,15 @@ def main():
         if not cleared:
             fails += 1
             print('  no pair cleared; rescanning', flush=True)
+            if fails >= 2 and shuffles < MAX_SHUFFLES:
+                # A position with no free pair: use the game's own shuffle.
+                shuffles += 1
+                ok = shuffle()
+                print('  pressed shuffle' if ok else '  could not reach shuffle', flush=True)
+                pending = None
+                fails = 0
+                shot().save(os.path.join(out, 'shuffle_%02d.png' % shuffles))
+                continue
             if fails >= 3:
                 break
             continue
