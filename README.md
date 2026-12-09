@@ -84,7 +84,9 @@ built from the `.m4a`/`.aac`/`.mp4`/`.wav` files in `FLIWHEEL_MUSIC_DIR` (one
 or more folders, separated like `PATH`), or the title's own bundled songs when
 that is unset. Titles, artists, albums and genres come from the files' iTunes
 tags; the game's soundtrack streams and the songs it picks play through the
-desktop audio output.
+desktop audio output. `FLIWHEEL_MUSIC_FORCE_MS=<ms>` reports every track as that
+long, so a game that plays a song to its end can be taken to its game-over or
+results screen in a short run (musika needs at least 51 seconds).
 
 ## Working model
 
