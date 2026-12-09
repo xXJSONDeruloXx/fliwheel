@@ -2660,7 +2660,16 @@ impl Eapp {
 
     fn handle_open_gl_import(&mut self, ordinal: u32, args: [u32; 4]) -> u32 {
         if self.retail_gl.is_none() && self.retail_gl_wanted() {
-            self.retail_gl = Some(retail_gl::RetailGl::new());
+            let mut gl = retail_gl::RetailGl::new();
+            // Cubis 2 tints its grey cube texture with the colour register (a
+            // yellow, orange, pink or green cube is the same texture and a
+            // different register), so the register must modulate there. LOST
+            // and the Sims set the register to unrelated values, so the
+            // default ignores it.
+            if self.metadata.title == "99999" {
+                gl.no_modulate = false;
+            }
+            self.retail_gl = Some(gl);
             info!(target: "EAPP_GL", "retail GL model active for {}", self.metadata.title);
         }
         if self.retail_gl.is_some() {

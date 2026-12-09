@@ -50,6 +50,11 @@ def main():
             byte = int(round(theta / (2 * math.pi) * 256)) % 256
             ctl(f'touch {byte} 45')
             ctl('wait 70')
+        if os.environ.get('FOLLOW_SPIN'):
+            # "Spin the wheel in any direction": the lift, and later prompts, ask for rotation.
+            for _ in range(8):
+                ctl('wheel 8 2')
+                ctl('wait 6')
         if n % 5 == 0:
             shot(os.path.join(out, '%02d.png' % n).replace('\\', '/'))
             print(f'round {n}: arrow {a}', flush=True)
