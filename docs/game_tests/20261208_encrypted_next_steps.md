@@ -111,3 +111,10 @@ the pointed-to buffers, then diff it against the host's calls.
 - Attaching after startup only shows the iPod status polling (selectors 4a74424f, 72694d76, 91f427df); opening a protected .m4p or plugging the fake iPod did not yet trigger a track-init or authenticate exchange.
 - iTunes in the guest runs elevated: a non-elevated frida cannot see it, and spawning it elevated under frida makes it fail with error -42408.
 - Next: find the iTunes action that makes it call 66eb8880 / e02fb955 (a real protected playback or sync with an authorized account), then replay the captured response in fphost.
+
+## Update: real iPod nano 1G probed with Rockbox (route 4)
+
+- A 4 GB iPod nano 1G (USB 05AC:120A, board M26) was imaged read-only, then given the Rockbox bootloader next to Apple's, plus a lab Rockbox 4.0 build with a "dump high page" and "dump SDRAM" entry.
+- Its register at 0x70000000 reads PP5022C and the 8 KB mask ROM at 0xffff0000 gives byte-for-byte the same unwrap result as siggifly's 5.5G page (same instruction count, same entropy, no DER), so the ROM is not the missing piece.
+- The nano's firmware does not contain the 609-byte wrapped device-key blob that the 5.5G OSOS holds, and a SDRAM dump after a short Apple OS session did not contain it either: the nano does not use the game key. It cannot supply the key.
+- Next: the same RAM-after-warm-reset experiment on a real 5G/5.5G after a game launch, or an on-hardware call of the 5.5G key getters.
