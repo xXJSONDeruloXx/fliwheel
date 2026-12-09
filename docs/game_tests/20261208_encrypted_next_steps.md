@@ -64,3 +64,24 @@ stays pristine, every run uses a fresh copy).
 
 Remaining unknown: the response key/format for 2.12.8. If it is found, `fphost` decrypts game executables directly with
 no key extraction at all.
+
+## Update (09 Dec): what the host experiments ruled out
+
+- **iTunes 10.7 ships CoreFP 2.2.19** (checked from the archive.org 10.7 installer, `iTunes.cab`), the same DLL as
+  `refs/requiem/CoreFPWin-2.2.19`. Requiem works up to iTunes 10.7 and breaks at iTunes 11, so there is no intermediate
+  CoreFP that has both the old authentication and the 7.0xb store.
+- **2.2.19 on the real store:** patching the `sidr`/`sidb` header `00 07 00 0b` to `00 07 00 0a` (or `09`) stops it
+  wiping the store, and requiem's authentication then passes ("authenticated"), but track init (`a458f619`) fails for all
+  123 extracted `.sinf` files. The 7.0xb store *body* is not readable by 2.2.19, not just its version field.
+- **2.12.8 on the real store:** reads it, issues challenges, rejects requiem's response for every account. Skipping the
+  response also fails. A single-step trace of the verifier (about 810k instructions) shows: control-flow-flattened and
+  MBA-obfuscated code, about 13 blocks of SHA-1 (nonce plus the 740-byte certificate, as on our side), then a short
+  bignum phase (RSA-sized), no AES-NI, no AES key schedule on the stack, no `GetSystemTimeAsFileTime` or shared-data time
+  read in the path (the client certificate expired in 2015, so a time check was a suspect). The four AES key schedules in
+  `ram-after-mint3.elf` do not work as the response key with either IV.
+- **Credentials:** the preservation VM README documents no Apple ID credentials, so re-authorizing the accounts with
+  iTunes 10.7 (which would write a 2.2.19-readable store) is not possible from here.
+
+Remaining routes: the device key from a real 5G/5.5G iPod (route A above), or reversing the changed iTunes 11+
+authentication (hooking the YlCJ3lg calls of the guest iTunes 12 while it plays a DRM'd track would show the real
+exchange).
