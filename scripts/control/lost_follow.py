@@ -51,10 +51,11 @@ def main():
             ctl(f'touch {byte} 45')
             ctl('wait 70')
         if os.environ.get('FOLLOW_SPIN'):
-            # "Spin the wheel in any direction": the lift, and later prompts, ask for rotation.
-            for _ in range(8):
-                ctl('wheel 8 2')
-                ctl('wait 6')
+            # "Spin the wheel in any direction": LOST reads the finger's position byte, so spinning is a touch
+            # point that keeps moving around the ring (wheel scroll units do nothing here).
+            for b in range(0, 256, 16):
+                ctl(f'touch {b} 2')
+                ctl('wait 2')
         if n % 5 == 0:
             shot(os.path.join(out, '%02d.png' % n).replace('\\', '/'))
             print(f'round {n}: arrow {a}', flush=True)
