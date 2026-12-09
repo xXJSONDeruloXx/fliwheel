@@ -72,8 +72,10 @@ def main():
 
     def top_button(im):
         """x of the highlighted top button (undo, hint, shuffle from left to right), or None."""
+        # The frame round a highlighted button is a pure bright yellow, brighter than the gold of the buttons
+        # themselves (255, 214, 16) and of the tile cursor (255, 206, 0).
         px = im.load()
-        pts = [x for y in range(0, 24) for x in range(100, 215) if px[x, y] in HIGHLIGHT]
+        pts = [x for y in range(0, 24) for x in range(100, 215) if px[x, y][0] > 240 and px[x, y][1] > 245 and px[x, y][2] < 40]
         return sum(pts) / len(pts) if len(pts) >= 12 else None
 
     def shuffle():
