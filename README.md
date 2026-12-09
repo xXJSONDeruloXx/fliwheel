@@ -71,6 +71,12 @@ Headless control runs are lockstep: the guest only advances during a `wait`, so 
 Headed play is paced to 30 guest frames per second (`FLIWHEEL_FPS`, 0 for
 unthrottled); headless runs are not paced.
 
+In the headed window the keys are Enter (Action), M (Menu), the arrow keys
+(directions) and the mouse wheel (the click wheel); Escape quits.
+`scripts/control/send_key.ps1` delivers genuine keystrokes and wheel clicks to
+that window for automated checks (minifb on Windows maps keys by hardware
+scancode, so a scancode-less `keybd_event` is silently ignored).
+
 ## Music library
 
 Games that browse the iPod's music (musika, iQuiz) see a synthetic library
