@@ -817,6 +817,10 @@ pub struct Eapp {
     player_state: u32,
     /// Frame at which the current entry started, for its play position.
     player_started_frame: u64,
+    /// Frame at which the playing entry's audio runs out (repeat off only).
+    player_end_frame: Option<u64>,
+    /// Frame at which the player was paused, while paused.
+    player_paused_at: Option<u64>,
     /// `Audio:48` repeat mode: 0 off, 1 one, 2 all.
     player_repeat: u32,
     /// Minimum wall time per guest frame for headed play; `None` runs flat out.
@@ -1227,6 +1231,8 @@ impl Eapp {
             now_playing_index: None,
             player_state: 0,
             player_started_frame: 0,
+            player_end_frame: None,
+            player_paused_at: None,
             player_repeat: 0,
             frame_period: None,
             last_frame_at: None,
@@ -2584,12 +2590,15 @@ impl Eapp {
 
     fn retail_gl_default(&self) -> bool {
         // The live-GL inference path carries title-specific tuning for these
-        // eight; every other title, including any FairPlay title fliwheel has
-        // never seen, gets the API-faithful renderer.
-        !matches!(
-            self.metadata.title.as_str(),
-            "66666" | "AAAAA" | "14004" | "55555" | "44444" | "99999" | "12345" | "33333"
-        )
+        // three; every other title, including any FairPlay title fliwheel has
+        // never seen, gets the API-faithful renderer. Tetris draws its text
+        // through placeholder-UV text materials, Vortex has long-play evidence
+        // on live GL, and PAC-MAN renders identically either way. Texas
+        // Hold'em, Zuma, Bejeweled, Ms. PAC-MAN and Cubis 2 moved to the
+        // retail renderer on 2026-12-08: live GL drew their text and tutorial
+        // panels upside down and left out background layers, and the game
+        // state follows the same trajectory under both.
+        !matches!(self.metadata.title.as_str(), "66666" | "AAAAA" | "12345")
     }
 
     #[allow(dead_code)]
@@ -8157,6 +8166,14 @@ impl Eapp {
         0
     }
 
+    /// Length in milliseconds of a now-playing entry, when it is a library track.
+    fn now_playing_duration_ms(&mut self, idx: usize) -> Option<u32> {
+        match self.now_playing.get(idx)?.clone() {
+            NowPlaying::Track(i) => self.music_library().tracks.get(i).map(|t| t.duration_ms),
+            NowPlaying::Stream(_) => None,
+        }
+    }
+
     fn now_playing_path(&mut self, idx: usize) -> Option<PathBuf> {
         match self.now_playing.get(idx)?.clone() {
             NowPlaying::Stream(name) => self.resolve_bundle_path(&name),
@@ -8183,6 +8200,15 @@ impl Eapp {
                     self.now_playing_index = Some(idx);
                     self.player_state = 1;
                     self.player_started_frame = self.frame_counter;
+                    self.player_paused_at = None;
+                    // The song ends when its audio does; a repeat mode keeps
+                    // the entry looping forever. Frames run at 30 per second.
+                    self.player_end_frame = if self.player_repeat == 0 {
+                        self.now_playing_duration_ms(idx)
+                            .map(|ms| self.frame_counter + ms as u64 * 30 / 1000)
+                    } else {
+                        None
+                    };
                     self.queue_audio_event(AUDIO_EVENT_MUSIC, self.player_repeat, path);
                 }
                 Some(0)
@@ -8200,12 +8226,28 @@ impl Eapp {
                     2 => 1,
                     s => s,
                 };
+                // Time spent paused does not count against the song.
+                match (self.player_state, self.player_paused_at.take()) {
+                    (2, _) => self.player_paused_at = Some(self.frame_counter),
+                    (1, Some(at)) => {
+                        let gap = self.frame_counter.saturating_sub(at);
+                        self.player_end_frame = self.player_end_frame.map(|e| e + gap);
+                    }
+                    _ => {}
+                }
                 if self.player_state != 0 {
                     self.queue_audio_event(AUDIO_EVENT_MUSIC_PAUSE, u32::from(self.player_state == 2), None);
                 }
                 Some(0)
             }
-            47 | 56 => Some(self.player_state),
+            47 | 56 => {
+                if self.player_state == 1 && self.player_end_frame.is_some_and(|e| self.frame_counter >= e) {
+                    info!(target: "EAPP_AUDIO", "song finished at frame {}", self.frame_counter);
+                    self.player_state = 0;
+                    self.player_end_frame = None;
+                }
+                Some(self.player_state)
+            }
             // Repeat mode, masked to a byte; above 2 is rejected downstream.
             48 => {
                 self.player_repeat = (args[0] & 0xff).min(2);

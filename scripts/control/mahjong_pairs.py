@@ -17,7 +17,7 @@ from PIL import Image, ImageChops, ImageStat
 
 CTL = os.environ.get('FLIWHEEL_CTL', 'fliwheel-ctl')
 HIGHLIGHT = ((255, 206, 0), (206, 0, 41))  # the cursor frame's two colours
-SAME_FACE = 3.0  # mean RGB difference; identical faces measure under 1
+SAME_FACE = 8.0  # mean RGB difference; identical faces measure under 1, different ones over 50
 
 
 def main():
@@ -41,7 +41,7 @@ def main():
 
     def step():
         ctl('wheel 6 1')
-        ctl('wait 8')
+        ctl("wait 12")
 
     def face(im, box):
         x0, y0, x1, y1 = box
@@ -52,19 +52,33 @@ def main():
     def diff(a, b):
         return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
 
+    def settled():
+        """A screenshot and cursor box that two reads in a row agree on."""
+        im = shot()
+        c = cursor(im)
+        for _ in range(4):
+            ctl('wait 4')
+            im2 = shot()
+            c2 = cursor(im2)
+            if c2 == c:
+                return im2, c2
+            im, c = im2, c2
+        return im, c
+
     def go_to(target, limit=60):
         for _ in range(limit):
-            c = cursor(shot())
+            c = settled()[1]
             if c is not None and abs(c[0] - target[0]) <= 2 and abs(c[1] - target[1]) <= 2:
                 return True
             step()
         return False
 
-    for p in range(pairs):
+    fails = 0
+    p = 0
+    while p < pairs:
         faces = {}
         for _ in range(30):
-            im = shot()
-            c = cursor(im)
+            im, c = settled()
             if c is not None and c not in faces:
                 f = face(im, c)
                 if f is not None:
@@ -80,18 +94,19 @@ def main():
         if not cands or cands[0][0] > SAME_FACE:
             break
         _, a, b = cands[0]
-        if not go_to(a):
-            print('  could not reach', a)
-            break
-        ctl('press action 3')
-        ctl('wait 10')
-        if not go_to(b):
-            print('  could not reach', b)
-            break
+        if not go_to(a) or not (ctl('press action 3') or True) or not (ctl('wait 10') or True) or not go_to(b):
+            # A scan can still catch the board mid-animation: look again.
+            fails += 1
+            print('  could not reach a pair; rescanning', flush=True)
+            if fails >= 4:
+                break
+            continue
+        fails = 0
         ctl('press action 3')
         ctl('wait 40')
         shot().save(os.path.join(out, 'pair_%02d.png' % p))
         print(f'  selected {a} and {b}', flush=True)
+        p += 1
 
 
 if __name__ == '__main__':
