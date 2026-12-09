@@ -85,3 +85,21 @@ no key extraction at all.
 Remaining routes: the device key from a real 5G/5.5G iPod (route A above), or reversing the changed iTunes 11+
 authentication (hooking the YlCJ3lg calls of the guest iTunes 12 while it plays a DRM'd track would show the real
 exchange).
+
+## Update (09 Dec, later): route 3 (iTunes 12 in the guest) so far
+
+- `D:\ipod\frida\ylc.log` (a Frida hook on `YlCJ3lg` inside the guest iTunes 12 during a mint) shows iTunes calling the
+  dispatcher with different function ids (`4a74424f` x312, `72694d76`, `91f427df`, `66fa6d20`, ...) and a different
+  argument shape from requiem's (an 8-argument call with a per-call counter; the buffer that requiem calls `info` is
+  scrambled per call). None of requiem's opcodes appear and the handshake was not captured (iTunes had already
+  initialised). So the log cannot be decoded into the new authentication as it stands.
+- The 2.12.8 verifier (`e02fb955`), traced: it requires the 740-byte certificate (a wrapper carrying the 718-byte iTunes
+  certificate with an RSA signature made with the known iTunes key is rejected after about 45k instructions instead of
+  283k), hashes nonce || certificate, runs an RSA-sized bignum phase, and decides without calling any time API
+  (system calls in the path: mutexes, one heap allocation, `CryptGenRandom` after the decision). A certificate expiry
+  check is therefore ruled out.
+- 16 variants of "RSA signature with the iTunes key over SHA-1 of nonce/certificate" were all rejected.
+
+To progress: capture the handshake and the whole call sequence from iTunes 12 during playback of a DRM'd track
+(`D:\ipod\vmshare\2_protected.m4p`, `3_payload.m4p`) with a hook installed before iTunes initialises CoreFP, including
+the pointed-to buffers, then diff it against the host's calls.
