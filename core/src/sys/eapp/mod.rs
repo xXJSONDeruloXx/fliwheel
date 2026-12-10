@@ -8212,6 +8212,28 @@ impl Eapp {
                 self.now_playing.push(NowPlaying::Stream(name));
                 Some(self.now_playing.len() as u32 - 1)
             }
+            41 => {
+                // Remove now-playing entry `i`. Bubble Bash trims the list
+                // back to its own streams with `while (Metadata:134 > keep)
+                // Audio:41(keep)` (`0x18004424`); with the entry left in
+                // place the count never falls and the frame never ends.
+                let idx = args[0] as usize;
+                if idx < self.now_playing.len() {
+                    self.now_playing.remove(idx);
+                    match self.now_playing_index {
+                        Some(i) if i == idx => {
+                            if self.player_state != 0 {
+                                self.queue_audio_event(AUDIO_EVENT_MUSIC_STOP, 0, None);
+                            }
+                            self.player_state = 0;
+                            self.now_playing_index = None;
+                        }
+                        Some(i) if i > idx => self.now_playing_index = Some(i - 1),
+                        _ => {}
+                    }
+                }
+                Some(0)
+            }
             43 => {
                 let idx = args[0] as usize;
                 if idx < self.now_playing.len() {
