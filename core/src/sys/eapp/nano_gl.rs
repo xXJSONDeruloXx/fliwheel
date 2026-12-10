@@ -716,7 +716,12 @@ impl Eapp {
                 for row in y..y + h {
                     for col in x..x + w {
                         let px = if (0..SURFACE_W as i32).contains(&col) && (0..SURFACE_H as i32).contains(&row) {
-                            self.nano_gl.surface[(SURFACE_H - 1 - row as usize) * SURFACE_W + col as usize]
+                            // Rows come back top row first, as the window
+                            // surface lies in memory: the SAT Prep 1.1 nano
+                            // builds read the screen this way and flip their
+                            // page blits to match, so GL's bottom-first order
+                            // turned every question page upside down.
+                            self.nano_gl.surface[row as usize * SURFACE_W + col as usize]
                         } else {
                             [0; 4]
                         };
