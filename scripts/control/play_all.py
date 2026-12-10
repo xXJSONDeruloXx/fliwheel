@@ -27,12 +27,23 @@ EAPP = os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', '
 ROUTES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes.json')))
 
 
-def generic_route():
-    """Boot, confirm a name (wheel back to the tick), then Action through menus into play."""
-    r = ['wait 450', 'snap', 'wheel -3 8', 'wait 20']
-    for _ in range(9):
+def generic_route(route=None):
+    """Boot, confirm a name, then Action through menus into play.
+
+    A route's `confirm` replaces the generic name confirmation (a wheel turn back to the tick). Name
+    screens differ: most follow the wheel only while it keeps turning (a touch wheel measures motion
+    between consecutive samples), some step one letter per sharp flick, a few wrap around, and the
+    ones with "Hold Center to validate" want a long press. `rounds` sets how many Action pairs follow.
+    """
+    route = route or {}
+    if 'confirm' in route:
+        confirm = ['press action 3', 'wait 40', 'press action 3', 'wait 40'] + route['confirm'] + ['wait 20', 'snap']
+    else:
+        confirm = ['wheel -3 8', 'wait 20']
+    r = ['wait %d' % route.get('boot', 450), 'snap'] + confirm
+    for _ in range(route.get('rounds', 9)):
         r += ['press action 3', 'wait 40', 'press action 3', 'wait 50', 'snap']
-    r += ['wheel 3 20', 'wait 30', 'press action 3', 'wait 90', 'snap', 'press right 20', 'wait 60', 'snap']
+    r += route.get('play', ['wheel 3 20', 'wait 30', 'press action 3', 'wait 90', 'snap', 'press right 20', 'wait 60', 'snap'])
     return r
 
 
@@ -54,7 +65,7 @@ def run(job):
     saves = os.path.join(out, '_saves', gid)
     shutil.rmtree(saves, ignore_errors=True)
     route = ROUTES.get(gid, {})
-    steps = route.get('steps') or generic_route()
+    steps = route.get('steps') or generic_route(route)
     env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'), **route.get('env', {}))
     log = open(os.path.join(d, 'eapp.log'), 'w', errors='replace')
     proc = subprocess.Popen([EAPP, path, '--headless', '--control', '127.0.0.1:%d' % port],
@@ -62,13 +73,14 @@ def run(job):
     sock = None
     for _ in range(100):
         try:
-            sock = socket.create_connection(('127.0.0.1', port), timeout=600)
+            # A step that takes this long means the guest never finished a frame (a hang).
+            sock = socket.create_connection(('127.0.0.1', port), timeout=90)
             break
         except OSError:
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
-    shots, frame, ok = [], 0, sock is not None
+    shots, frame, ok, hung = [], 0, sock is not None, False
     if sock:
         f = sock.makefile('rw', newline='\n')
         try:
@@ -90,8 +102,9 @@ def run(job):
             f.flush()
         except OSError:
             ok = False
+            hung = True
     try:
-        proc.wait(timeout=30)
+        proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         proc.kill()
     log.close()
@@ -105,8 +118,8 @@ def run(job):
         for i, im in enumerate(ims):
             sheet.paste(im, ((i % 4) * w, (i // 4) * h))
         sheet.save(os.path.join(d, 'sheet.png'))
-    res = {'id': gid, 'name': name, 'alive': ok and not fault, 'frames': frame, 'shots': len(shots),
-           'fault': fault.group(0) if fault else None, 'route': 'title' if 'steps' in route else 'generic'}
+    res = {'id': gid, 'name': name, 'alive': ok and not fault and not hung, 'frames': frame, 'shots': len(shots),
+           'fault': fault.group(0) if fault else ('hang: no frame for 90 s' if hung else None), 'route': 'title' if route.keys() - {'env'} else 'generic'}
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
     print(json.dumps(res), flush=True)
     return res

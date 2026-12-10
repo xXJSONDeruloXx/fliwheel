@@ -2,5 +2,22 @@
   "12345": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
   "12346": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
   "66666": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
-  "AAAAA": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}}
+  "AAAAA": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"},
+            "confirm": ["wheel -3 1", "wait 12", "wheel -3 1", "wait 12"]},
+  "14020": {"confirm": ["wheel -3 1", "wait 12", "wheel -3 1", "wait 12"]},
+  "66686": {"confirm": ["wheel -3 1", "wait 12"]},
+  "15040": {"confirm": ["wheel -0.5 16"]},
+  "13100": {"confirm": ["wheel -1 40"]},
+  "15010": {"confirm": ["wheel -1 40"]},
+  "21006": {"confirm": ["wheel -1 40"]},
+  "22010": {"confirm": ["wheel -1 40"]},
+  "25000": {"confirm": ["wheel -1 40"]},
+  "21000": {"confirm": ["wheel -1 40"], "rounds": 14},
+  "15042": {"confirm": ["press action 60", "wait 40"], "rounds": 12},
+  "21008": {"rounds": 14},
+  "1B200": {"confirm": ["press left 3", "wait 25", "press left 3", "wait 25"], "rounds": 12},
+  "77770": {"confirm": ["wheel 1 60"], "rounds": 13},
+  "77777": {"confirm": ["wheel 1 60"], "rounds": 13},
+  "88888": {"confirm": ["wheel 1 60"], "rounds": 13},
+  "88908": {"confirm": ["wheel 1 60"], "rounds": 13}
 }

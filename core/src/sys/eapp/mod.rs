@@ -1096,6 +1096,7 @@ impl Eapp {
         let mut trampoline_addr = TRAMPOLINE_BASE;
 
         for module in &image.imports {
+            info!(target: "EAPP", "import module {} x{}", module.name, module.count);
             for ordinal in 0..module.count {
                 let import_idx = imports.len();
                 let literal_addr = module.literals_addr + ordinal * 4;
@@ -14065,7 +14066,11 @@ fn manifest_platform_executable(bundle_dir: &Path, platform: u32) -> Option<Path
 }
 
 fn find_game_executable(bundle_dir: &Path) -> Result<PathBuf, EappBuildError> {
-    if let Some(path) = manifest_platform_executable(bundle_dir, 1) {
+    // `FLIWHEEL_PLATFORM=2` runs the build the manifest lists for the nano
+    // 3G / classic instead of the 5G's (an experiment: those builds import
+    // other modules).
+    let platform = fliwheel_var("PLATFORM").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+    if let Some(path) = manifest_platform_executable(bundle_dir, platform) {
         return Ok(path);
     }
     let exe_dir = bundle_dir.join("Executables");
