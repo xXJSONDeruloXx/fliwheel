@@ -507,6 +507,29 @@ impl Eapp {
                 0
             }
             "glGetError" => std::mem::take(&mut g.error),
+            "glGetIntegerv" | "glGetBooleanv" | "glGetFixedv" | "glGetFloatv" if a[0] == 0x0b00 => {
+                // GL_CURRENT_COLOR. Vincent answers glGetIntegerv with each
+                // channel scaled so 1.0 is 0x7fffffff (`0x082443fc`); Zuma
+                // reads it back as the modulation of its software blits.
+                let c = g.color;
+                let out = a[1];
+                for (i, v) in c.iter().enumerate() {
+                    let v = v.clamp(-1.0, 1.0);
+                    if name == "glGetBooleanv" {
+                        self.write_guest_bytes(out.wrapping_add(i as u32), &[(v != 0.0) as u8]);
+                        continue;
+                    }
+                    let word = match name {
+                        "glGetFixedv" => (v * 65536.0) as i32 as u32,
+                        "glGetFloatv" => v.to_bits(),
+                        _ => (v as f64 * 2147483647.0) as i64 as i32 as u32,
+                    };
+                    if out != 0 {
+                        self.write_guest_u32(out.wrapping_add(i as u32 * 4), word);
+                    }
+                }
+                0
+            }
             "glGetIntegerv" | "glGetBooleanv" | "glGetFixedv" | "glGetFloatv" => {
                 let v: Vec<i64> = match a[0] {
                     0x84e0 => vec![0x84c0 + g.active as i64],
