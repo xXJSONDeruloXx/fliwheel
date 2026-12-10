@@ -60,6 +60,44 @@ pub(super) const NANO_GL_NAMES: [&str; 170] = [
 ];
 
 const NANO_FB_BYTES: u32 = 320 * 240 * 2;
+
+/// One entry of the iPod's own user list (`Users`). In guest memory a user
+/// is the firmware's 0x20-byte object: name pointer at +0x04, two 10-byte
+/// fields at +0x08 and +0x12 (the created / last-used stamps), id at +0x1c.
+#[derive(Debug, Clone)]
+pub(super) struct NanoUser {
+    id: u16,
+    name: String,
+    addr: u32,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct NanoUsers {
+    loaded: bool,
+    users: Vec<NanoUser>,
+    next_id: u16,
+}
+
+impl NanoUsers {
+    /// System-wide, like the iPod's: `$FLIWHEEL_SAVE_ROOT/users.txt` for a
+    /// test run, else beside `keys.txt` (`<data dir>/fliwheel/users.txt`).
+    fn path() -> Option<std::path::PathBuf> {
+        if let Some(root) = super::fliwheel_var_os("SAVE_ROOT") {
+            return Some(std::path::PathBuf::from(root).join("users.txt"));
+        }
+        super::fairplay::KeyStore::default_path()
+            .and_then(|p| p.parent().map(|d| d.join("users.txt")))
+    }
+
+    fn save(&self) {
+        let Some(path) = Self::path() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text: String = self.users.iter().map(|u| format!("{}\t{}\n", u.id, u.name)).collect();
+        let _ = std::fs::write(path, text);
+    }
+}
 const NANO_EGL_DISPLAY: u32 = 1;
 const NANO_EGL_SURFACE: u32 = 1;
 
@@ -102,6 +140,113 @@ impl Eapp {
         }
     }
 
+    fn nano_user_object(&mut self, id: u16, name: &str) -> u32 {
+        let obj = self.alloc_zeroed(0x20);
+        let text = self.alloc_zeroed(name.len() as u32 + 1);
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        self.write_guest_bytes(text, &bytes);
+        self.write_guest_u32(obj.wrapping_add(4), text);
+        self.write_guest_bytes(obj.wrapping_add(0x1c), &id.to_le_bytes());
+        obj
+    }
+
+    fn nano_users_load(&mut self) {
+        if self.nano_users.loaded {
+            return;
+        }
+        self.nano_users.loaded = true;
+        let text = NanoUsers::path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        for line in text.lines() {
+            let Some((id, name)) = line.split_once('\t') else { continue };
+            let Ok(id) = id.trim().parse::<u16>() else { continue };
+            let addr = self.nano_user_object(id, name);
+            self.nano_users.users.push(NanoUser { id, name: name.to_string(), addr });
+            self.nano_users.next_id = self.nano_users.next_id.max(id.wrapping_add(1));
+        }
+    }
+
+    /// The iPod's user list, as RetailOS 1.1.3 implements it (`Users` table
+    /// at `0x08a3ac24`; the list object at `[0x080e75a4()]+0x54`, its count at
+    /// +0x58, the next id at +0x6c):
+    /// #0 count, #1 user at index, #2 user with id, #3 remove, #4 create from
+    /// a name, #5 name, #6/#7 copy the 10-byte stamps at +0x08/+0x12, #8 id,
+    /// #9 rename.
+    fn handle_nano_users(&mut self, ordinal: u32, args: [u32; 4]) -> Option<u32> {
+        self.nano_users_load();
+        let by_addr = |u: &Vec<NanoUser>, a: u32| u.iter().position(|x| x.addr == a && a != 0);
+        Some(match ordinal {
+            0 => self.nano_users.users.len() as u32,
+            1 => self.nano_users.users.get(args[0] as usize).map_or(0, |u| u.addr),
+            2 => self
+                .nano_users
+                .users
+                .iter()
+                .find(|u| u.id as u32 == args[0] & 0xffff)
+                .map_or(0, |u| u.addr),
+            3 => {
+                if let Some(i) = by_addr(&self.nano_users.users, args[0]) {
+                    self.nano_users.users.remove(i);
+                    self.nano_users.save();
+                }
+                0
+            }
+            4 => {
+                if args[0] == 0 {
+                    return Some(0);
+                }
+                let name = self.try_read_c_string(args[0], 64).unwrap_or_default();
+                let id = self.nano_users.next_id;
+                self.nano_users.next_id = id.wrapping_add(1);
+                let addr = self.nano_user_object(id, &name);
+                log::info!(target: "EAPP_IMPORT", "nano Users: created {:?} id {}", name, id);
+                self.nano_users.users.push(NanoUser { id, name, addr });
+                self.nano_users.save();
+                addr
+            }
+            5 => {
+                if args[0] == 0 {
+                    0
+                } else {
+                    self.read_guest_u32(args[0].wrapping_add(4)).unwrap_or(0)
+                }
+            }
+            6 | 7 => {
+                if args[0] != 0 {
+                    let field = if ordinal == 6 { 8 } else { 0x12 };
+                    let bytes = if args[1] != 0 {
+                        self.read_guest_bytes(args[1].wrapping_add(field), 10).unwrap_or_else(|| vec![0; 10])
+                    } else {
+                        vec![0; 10]
+                    };
+                    self.write_guest_bytes(args[0], &bytes);
+                }
+                0
+            }
+            8 => {
+                if args[0] == 0 {
+                    0
+                } else {
+                    self.read_guest_bytes(args[0].wrapping_add(0x1c), 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as u32)
+                }
+            }
+            9 => {
+                if let Some(i) = by_addr(&self.nano_users.users, args[0]) {
+                    let name = self.try_read_c_string(args[1], 64).unwrap_or_default();
+                    let text = self.alloc_zeroed(name.len() as u32 + 1);
+                    let mut bytes = name.as_bytes().to_vec();
+                    bytes.push(0);
+                    self.write_guest_bytes(text, &bytes);
+                    self.write_guest_u32(args[0].wrapping_add(4), text);
+                    self.nano_users.users[i].name = name;
+                    self.nano_users.save();
+                }
+                0
+            }
+            _ => return None,
+        })
+    }
+
     /// Whether the image imports the nano table (only it has `MemoryAlloc`).
     pub(super) fn detect_nano_abi(modules: &[String]) -> bool {
         modules.iter().any(|m| m == "MemoryAlloc")
@@ -140,6 +285,7 @@ impl Eapp {
             ("Audio", 15) => self.handle_audio_import(41, pc, lr, args),
             ("Audio", 24) => self.handle_audio_import(59, pc, lr, args),
             ("OpenGLES", o) => return self.handle_nano_gl(o, args),
+            ("Users", o) => return self.handle_nano_users(o, args),
             _ => return None,
         })
     }

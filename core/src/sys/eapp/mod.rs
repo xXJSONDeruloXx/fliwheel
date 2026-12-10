@@ -691,6 +691,7 @@ pub struct Eapp {
     nano_frames_presented: u64,
     nano_fb: [u32; 2],
     nano_fb_index: usize,
+    nano_users: nano::NanoUsers,
     recent_pcs: VecDeque<u32>,
     input_state: Arc<Mutex<EappInputState>>,
     /// Previous logical InputEvents event-id mask. The firmware event-list API
@@ -1198,6 +1199,7 @@ impl Eapp {
             nano_frames_presented: 0,
             nano_fb: [0; 2],
             nano_fb_index: 0,
+            nano_users: nano::NanoUsers::default(),
             recent_pcs: VecDeque::with_capacity(RECENT_PC_LIMIT),
             input_state,
             input_event_prev_mask: 0,
