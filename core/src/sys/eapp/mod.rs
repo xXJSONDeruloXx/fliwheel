@@ -20,6 +20,7 @@ mod gl_trace;
 mod live_gl;
 mod rasterizer;
 mod music;
+mod nano;
 mod retail_gl;
 mod retail_io;
 mod usse;
@@ -684,6 +685,12 @@ pub struct Eapp {
     imports: Vec<BoundImport>,
     trampoline_to_import: HashMap<u32, usize>,
     logged_imports: HashSet<(String, u32)>,
+    /// The image imports the nano 3G / classic framework table (`nano.rs`).
+    nano_abi: bool,
+    nano_next_name: u32,
+    nano_frames_presented: u64,
+    nano_fb: [u32; 2],
+    nano_fb_index: usize,
     recent_pcs: VecDeque<u32>,
     input_state: Arc<Mutex<EappInputState>>,
     /// Previous logical InputEvents event-id mask. The firmware event-list API
@@ -1090,6 +1097,9 @@ impl Eapp {
         cpu.reg_set(ArmMode::Supervisor, reg::SP, STACK_TOP);
         cpu.reg_set(ArmMode::User, reg::LR, BOOTSTRAP_RETURN_PC);
 
+        let nano_abi = Eapp::detect_nano_abi(
+            &image.imports.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+        );
         let mut patched_image = image.image.clone();
         let mut imports = Vec::new();
         let mut trampoline_to_import = HashMap::new();
@@ -1111,6 +1121,20 @@ impl Eapp {
                 trampoline_to_import.insert(trampoline_addr, import_idx);
                 trampoline_addr = trampoline_addr.wrapping_add(TRAMPOLINE_STRIDE);
             }
+        }
+
+        // `FLIWHEEL_DUMP_IMAGE=path`: write the decrypted image with its import
+        // literals already pointing at the trampolines, plus `path.imports`
+        // ("module count" per line, in trampoline order), for offline study.
+        if let Some(path) = fliwheel_var_os("DUMP_IMAGE") {
+            let path = PathBuf::from(path);
+            let _ = fs::write(&path, &patched_image);
+            let table: String = image
+                .imports
+                .iter()
+                .map(|m| format!("{} {}\n", m.name, m.count))
+                .collect();
+            let _ = fs::write(path.with_extension("imports"), table);
         }
 
         let mapped_image_len = patched_image.len() + IMAGE_RAM_SLACK;
@@ -1169,6 +1193,11 @@ impl Eapp {
             imports,
             trampoline_to_import,
             logged_imports: HashSet::new(),
+            nano_abi,
+            nano_next_name: 0,
+            nano_frames_presented: 0,
+            nano_fb: [0; 2],
+            nano_fb_index: 0,
             recent_pcs: VecDeque::with_capacity(RECENT_PC_LIMIT),
             input_state,
             input_event_prev_mask: 0,
@@ -2536,7 +2565,25 @@ impl Eapp {
             );
         }
 
-        let ret = match import.module.as_str() {
+        let nano = if self.nano_abi {
+            let served = self.handle_nano_import(&import.module, import.ordinal, pc, lr, args);
+            if served.is_none()
+                && self
+                    .logged_imports
+                    .insert((format!("nano-unmapped {}", import.module), import.ordinal))
+            {
+                warn!(
+                    target: "EAPP_IMPORT",
+                    "nano {}:{} has no equivalent yet; answering 0",
+                    import.module,
+                    import.ordinal
+                );
+            }
+            Some(served.unwrap_or(0))
+        } else {
+            None
+        };
+        let ret = if let Some(ret) = nano { ret } else { match import.module.as_str() {
             "OpenGLES" => self.handle_open_gl_import(import.ordinal, args),
             "InputEvents" => self.handle_input_events_import(import.ordinal, args),
             "Settings" => self.handle_settings_import(import.ordinal, args),
@@ -2550,9 +2597,9 @@ impl Eapp {
                 self.fill_framebuffer(HLE_WARN_FRAMEBUFFER);
                 0
             }
-        };
+        } };
 
-        if import.module == "OpenGLES" {
+        if import.module == "OpenGLES" && !self.nano_abi {
             self.capture_open_gl_import(import.ordinal, pc, lr, args, ret);
         }
 
@@ -2585,8 +2632,20 @@ impl Eapp {
         }
 
         self.cpu.reg_set(self.cpu.mode(), 0, ret);
-        self.cpu.reg_set(self.cpu.mode(), reg::PC, lr & !1);
+        self.jump_interworking(lr);
         Ok(())
+    }
+
+    /// Continue at `target` as `bx` would: bit 0 selects Thumb. The nano
+    /// builds are compiled with ARM/Thumb interworking (a Thumb caller's
+    /// `lr` has bit 0 set); a frame or callback entered with the T bit left
+    /// over from Thumb code decodes ARM code as Thumb and runs off into zero.
+    fn jump_interworking(&mut self, target: u32) {
+        let mode = self.cpu.mode();
+        let cpsr = self.cpu.reg_get(mode, reg::CPSR);
+        let cpsr = if target & 1 != 0 { cpsr | (1 << 5) } else { cpsr & !(1 << 5) };
+        self.cpu.reg_set(mode, reg::CPSR, cpsr);
+        self.cpu.reg_set(mode, reg::PC, target & !1);
     }
 
     fn retail_gl_default(&self) -> bool {
@@ -11230,6 +11289,9 @@ impl Eapp {
     }
 
     fn queue_next_frame(&mut self) {
+        if self.nano_abi {
+            self.nano_prepare_frame();
+        }
         let frame_context = if self.metadata.title == "1B200" {
             // PR #3 measures RetailOS passing one manager object in r0 and
             // its frame context at manager+0x100 in r1 for LOST. Keep the
@@ -11269,8 +11331,7 @@ impl Eapp {
         self.cpu.reg_set(self.cpu.mode(), 3, 0);
         self.cpu
             .reg_set(self.cpu.mode(), reg::LR, BOOTSTRAP_RETURN_PC);
-        self.cpu
-            .reg_set(self.cpu.mode(), reg::PC, self.header.aux_addr);
+        self.jump_interworking(self.header.aux_addr);
     }
 
     fn dispatch_pending_guest_call(&mut self) -> bool {
@@ -11317,7 +11378,7 @@ impl Eapp {
             self.cpu.reg_set(self.cpu.mode(), 3, call.arg3);
             self.cpu
                 .reg_set(self.cpu.mode(), reg::LR, GUEST_CALLBACK_RETURN_PC);
-            self.cpu.reg_set(self.cpu.mode(), reg::PC, call.pc);
+            self.jump_interworking(call.pc);
             return true;
         }
         false

@@ -90,6 +90,132 @@ impl Instruction {
 }
 
 impl Cpu {
+    /// The ARMv5TE additions the nano 3G's ARM926 builds use: BLX <reg>, CLZ,
+    /// the saturating adds, the DSP multiplies and LDRD/STRD. Returns true
+    /// when `inst` was one of them (condition already checked).
+    fn execute_arm_v5(&mut self, inst: u32, pc: u32, mmu: &mut impl Memory) -> bool {
+        // BLX <Rm>
+        if inst & 0x0fff_fff0 == 0x012f_ff30 {
+            let target = self.reg[inst.extract(0, 4) as Reg];
+            self.reg[reg::LR] = pc.wrapping_add(4);
+            self.reg[reg::PC] = target & !1;
+            if target & 1 != 0 {
+                self.reg[reg::CPSR] |= 1 << cpsr::T;
+            }
+            return true;
+        }
+        // CLZ Rd, Rm
+        if inst & 0x0fff_0ff0 == 0x016f_0f10 {
+            let rd = inst.extract(12, 4) as Reg;
+            self.reg[rd] = self.reg[inst.extract(0, 4) as Reg].leading_zeros();
+            return true;
+        }
+        // QADD / QSUB / QDADD / QDSUB Rd, Rm, Rn
+        if inst & 0x0f90_0ff0 == 0x0100_0050 {
+            let rd = inst.extract(12, 4) as Reg;
+            let rm = self.reg[inst.extract(0, 4) as Reg] as i32;
+            let mut rn = self.reg[inst.extract(16, 4) as Reg] as i32;
+            let mut q = false;
+            if inst.get_bit(22) != 0 {
+                let (d, o) = rn.overflowing_mul(2);
+                rn = if o { q = true; if rn < 0 { i32::MIN } else { i32::MAX } } else { d };
+            }
+            let (r, o) = if inst.get_bit(21) == 0 { rm.overflowing_add(rn) } else { rm.overflowing_sub(rn) };
+            let r = if o {
+                q = true;
+                if r < 0 { i32::MAX } else { i32::MIN }
+            } else {
+                r
+            };
+            self.reg[rd] = r as u32;
+            if q {
+                self.reg[reg::CPSR] |= 1 << 27;
+            }
+            return true;
+        }
+        // SMLAxy, SMLAWy / SMULWy, SMLALxy, SMULxy
+        if inst & 0x0f90_0090 == 0x0100_0080 {
+            let op = inst.extract(21, 2);
+            let rd = inst.extract(16, 4) as Reg; // destination (RdHi for SMLAL)
+            let rn = inst.extract(12, 4) as Reg; // accumulate (RdLo for SMLAL)
+            let rs = self.reg[inst.extract(8, 4) as Reg];
+            let rm = self.reg[inst.extract(0, 4) as Reg];
+            let x = inst.get_bit(5);
+            let y = inst.get_bit(6);
+            let half = |v: u32, top: u32| -> i32 { (if top != 0 { v >> 16 } else { v }) as u16 as i16 as i32 };
+            match op {
+                0 => {
+                    let p = half(rm, x).wrapping_mul(half(rs, y));
+                    let (r, o) = p.overflowing_add(self.reg[rn] as i32);
+                    self.reg[rd] = r as u32;
+                    if o {
+                        self.reg[reg::CPSR] |= 1 << 27;
+                    }
+                }
+                1 => {
+                    let p = ((rm as i32 as i64) * (half(rs, y) as i64) >> 16) as i32;
+                    if x == 0 {
+                        let (r, o) = p.overflowing_add(self.reg[rn] as i32);
+                        self.reg[rd] = r as u32;
+                        if o {
+                            self.reg[reg::CPSR] |= 1 << 27;
+                        }
+                    } else {
+                        self.reg[rd] = p as u32;
+                    }
+                }
+                2 => {
+                    let acc = ((self.reg[rd] as u64) << 32 | self.reg[rn] as u64) as i64;
+                    let r = acc.wrapping_add(half(rm, x).wrapping_mul(half(rs, y)) as i64) as u64;
+                    self.reg[rn] = r as u32;
+                    self.reg[rd] = (r >> 32) as u32;
+                }
+                _ => self.reg[rd] = half(rm, x).wrapping_mul(half(rs, y)) as u32,
+            }
+            return true;
+        }
+        // LDRD / STRD: the halfword-transfer space with L=0 and SH=10 / 11.
+        if inst & 0x0e10_00d0 == 0x0000_00d0 {
+            let p = inst.get_bit(24);
+            let u = inst.get_bit(23);
+            let w = inst.get_bit(21);
+            let rn = inst.extract(16, 4) as Reg;
+            let rd = inst.extract(12, 4) as Reg;
+            let offset = if inst.get_bit(22) != 0 {
+                (inst.extract(8, 4) << 4) | inst.extract(0, 4)
+            } else {
+                self.reg[inst.extract(0, 4) as Reg]
+            };
+            let base = self.reg[rn].wrapping_add(((rn == reg::PC) as u32) * 4);
+            let post_addr = if u == 0 { base.wrapping_sub(offset) } else { base.wrapping_add(offset) };
+            let addr = if p == 0 { base } else { post_addr };
+            if inst.get_bit(5) == 0 {
+                let lo = mmu.r32(addr);
+                let hi = mmu.r32(addr.wrapping_add(4));
+                self.reg[rd] = lo;
+                self.reg[(rd + 1) & 15] = hi;
+            } else {
+                mmu.w32(addr, self.reg[rd]);
+                mmu.w32(addr.wrapping_add(4), self.reg[(rd + 1) & 15]);
+            }
+            if (p == 0 || w == 1) && rn != rd && rn != ((rd + 1) & 15) {
+                self.reg[rn] = post_addr;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// ARMv5 interworking for a load into the PC: bit 0 selects Thumb.
+    fn load_pc_interworking(&mut self, val: u32) {
+        if val & 1 != 0 {
+            self.reg[reg::CPSR] |= 1 << cpsr::T;
+            self.reg[reg::PC] = val & !1;
+        } else {
+            self.reg[reg::PC] = val & !3;
+        }
+    }
+
     /// Executes one instruction and returns whether the CPU should continue
     /// executing.
     pub(crate) fn execute_arm(&mut self, mmu: &mut impl Memory) -> bool {
@@ -129,8 +255,25 @@ impl Cpu {
 
         self.reg[reg::PC] = self.reg[reg::PC].wrapping_add(4);
 
+        // ARMv5TE: the unconditional space holds BLX <imm> and PLD.
+        if cond == 0xF {
+            if inst.extract(25, 3) == 0b101 {
+                let h = inst.get_bit(24);
+                let s_offset = ((inst.extract(0, 24) << 8) as i32 >> 6) as u32;
+                self.reg[reg::LR] = pc.wrapping_add(4);
+                self.reg[reg::PC] = pc.wrapping_add(8).wrapping_add(s_offset).wrapping_add(h << 1);
+                self.reg[reg::CPSR] |= 1 << cpsr::T;
+            }
+            // PLD and the rest of the space are hints here.
+            return true;
+        }
+
         if !cond_met(cond, cpsr) {
             trace!("cond not met");
+            return true;
+        }
+
+        if self.execute_arm_v5(inst, pc, mmu) {
             return true;
         }
 
@@ -398,11 +541,16 @@ impl Cpu {
                         mmu.w8(addr, val as u8);
                     };
                 } else {
-                    self.reg[rd] = if b == 0 {
+                    let val = if b == 0 {
                         mmu.r32(addr)
                     } else {
                         mmu.r8(addr) as u32
                     };
+                    if rd == reg::PC {
+                        self.load_pc_interworking(val);
+                    } else {
+                        self.reg[rd] = val;
+                    }
                 };
 
                 // post-indexing implies writeback
@@ -517,10 +665,15 @@ impl Cpu {
                             mmu.w32(idx_addr, val);
                         } else {
                             // load
-                            self.reg[r] = mmu.r32(idx_addr);
+                            let val = mmu.r32(idx_addr);
                             if r == reg::PC && s == 1 {
+                                self.reg[r] = val;
                                 let spsr = self.reg[reg::SPSR];
                                 self.reg.set(self.reg.mode().reg_bank(), reg::CPSR, spsr);
+                            } else if r == reg::PC {
+                                self.load_pc_interworking(val);
+                            } else {
+                                self.reg[r] = val;
                             }
                         };
                         rem -= 1u32 << r;

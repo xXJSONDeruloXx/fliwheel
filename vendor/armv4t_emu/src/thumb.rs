@@ -126,6 +126,17 @@ impl Cpu {
 
         self.reg[reg::PC] = self.reg[reg::PC].wrapping_add(2);
 
+        // ARMv5: the second half of a BL pair with H=01 is BLX <imm>, which
+        // lands in ARM state at a word-aligned target.
+        if inst & 0xf800 == 0xe800 {
+            let offset = (inst as u32).extract(0, 11);
+            let target = self.reg[reg::LR].wrapping_add(offset << 1) & !3;
+            self.reg[reg::LR] = pc.wrapping_add(2) | 1;
+            self.reg[reg::PC] = target;
+            self.reg[reg::CPSR] &= !(1 << cpsr::T);
+            return true;
+        }
+
         macro_rules! set_flags {
             ($res: expr , $new_v: expr , $new_c: expr) => {
                 let new_z = ($res == 0) as u32;
@@ -256,7 +267,10 @@ impl Cpu {
                         set_flags!(res, new_v, new_c);
                     },
                     2 /* MOV */ => self.reg[crd] = vals,
-                    3 /* BX */ => {
+                    3 /* BX, and BLX <Rm> (ARMv5) when H1 is set */ => {
+                        if hd == 1 {
+                            self.reg[reg::LR] = pc.wrapping_add(2) | 1;
+                        }
                         let new_t = vals.get_bit( 0);
                         let mask: u32 = if new_t == 0 { !3 } else { !1 };
 
@@ -432,7 +446,18 @@ impl Cpu {
                         let val = self.reg[reg];
                         mmu.w32(idx_addr, val);
                     } else {
-                        self.reg[reg] = mmu.r32(idx_addr) & if reg == reg::PC { !1 } else { !0 };
+                        let val = mmu.r32(idx_addr);
+                        if reg == reg::PC {
+                            // ARMv5: POP {pc} interworks; bit 0 clear returns to ARM.
+                            if val & 1 == 0 {
+                                self.reg[reg::CPSR] &= !(1 << cpsr::T);
+                                self.reg[reg::PC] = val & !3;
+                            } else {
+                                self.reg[reg::PC] = val & !1;
+                            }
+                        } else {
+                            self.reg[reg] = val;
+                        }
                     }
 
                     rem -= 1 << reg;

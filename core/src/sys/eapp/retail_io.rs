@@ -158,7 +158,28 @@ impl Eapp {
         )
     }
 
+    /// A request field's offset for this image's ABI. The nano 3G firmware
+    /// (RetailOS 1.1.3 worker `0x081e3868`) moves op, file object, seek
+    /// offset/whence, buffer and length 0x0c further in, status, count,
+    /// position and handle 0x08 further (status `+0x28`, count `+0x2c`,
+    /// position `+0x30`, handle `+0x34`), and keeps the completion function
+    /// and its context at `+0x08`/`+0x0c`.
+    fn rq(&self, off: u32) -> u32 {
+        if !self.nano_abi {
+            return off;
+        }
+        match off {
+            REQ_CALLBACK => 0x08,
+            REQ_CONTEXT => 0x0c,
+            REQ_STATUS | REQ_SIZE_RESULT | REQ_POSITION_RESULT | REQ_HANDLE => off + 0x08,
+            _ => off + 0x0c,
+        }
+    }
+
     pub(super) fn retail_async_enabled(&self) -> bool {
+        if self.nano_abi {
+            return true;
+        }
         match fliwheel_var("EAPP_ASYNC_MODEL").as_deref() {
             Ok("retail") => true,
             Ok("legacy") => false,
@@ -232,6 +253,11 @@ impl Eapp {
     }
 
     pub(super) fn retail_completion_delivery(&self) -> CompletionDelivery {
+        // The nano build's request carries its own completion function at
+        // +0x08 (Brain Challenge `0x1803f95c`), called with the request.
+        if self.nano_abi {
+            return CompletionDelivery::Call;
+        }
         match fliwheel_var("EAPP_ASYNC_DELIVERY").as_deref() {
             Ok("call") => CompletionDelivery::Call,
             Ok("list") => CompletionDelivery::List,
@@ -272,8 +298,8 @@ impl Eapp {
             self.retail_io.completed.push(req);
             return;
         }
-        let cb = self.read_guest_u32(req.wrapping_add(REQ_CALLBACK)).unwrap_or(0);
-        let ctx = self.read_guest_u32(req.wrapping_add(REQ_CONTEXT)).unwrap_or(0);
+        let cb = self.read_guest_u32(req.wrapping_add(self.rq(REQ_CALLBACK))).unwrap_or(0);
+        let ctx = self.read_guest_u32(req.wrapping_add(self.rq(REQ_CONTEXT))).unwrap_or(0);
         if cb == 0 {
             debug!(target: "EAPP_IMPORT", "retail async req={:#010x} has no callback", req);
             return;
@@ -381,7 +407,7 @@ impl Eapp {
             }
             None => 0,
         };
-        let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
+        let obj = self.read_guest_u32(req.wrapping_add(self.rq(REQ_FILE_OBJECT))).unwrap_or(0);
         if handle == 0 {
             let raw = self.read_guest_bytes(path_ptr, 48).unwrap_or_default();
             info!(
@@ -393,16 +419,16 @@ impl Eapp {
                 path_ptr,
                 raw
             );
-            self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_FAILED);
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_STATUS)), STATUS_FAILED);
             self.retail_queue_completion(req);
             return 0;
         }
         if obj != 0 {
             self.retail_io.handle_by_object.insert(obj, handle);
         }
-        self.write_guest_u32(req.wrapping_add(REQ_HANDLE), handle);
-        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
-        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
+        self.write_guest_u32(req.wrapping_add(self.rq(REQ_HANDLE)), handle);
+        let buffer = self.read_guest_u32(req.wrapping_add(self.rq(REQ_BUFFER))).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(self.rq(REQ_LENGTH))).unwrap_or(0);
         let has_destination = buffer != 0 && length != 0;
         let result = if has_destination {
             // An open carrying a destination buffer is the load, in either
@@ -417,8 +443,18 @@ impl Eapp {
         } else {
             self.retail_file(handle).map_or(0, |f| f.bytes.len() as u32)
         };
-        self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
-        if self.retail_completion_delivery() == CompletionDelivery::Call {
+        self.write_guest_u32(req.wrapping_add(self.rq(REQ_SIZE_RESULT)), result);
+        if self.nano_abi {
+            // The nano's own completion copies the handle (+0x34) into the
+            // file object and hands status and count to its owner; the size
+            // lands in the file object's +0x08, where Brain Challenge sizes
+            // its whole-file buffer from (`0x1803d824`: `[ctx+0x174]`, the
+            // object at ctx+0x16c).
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_POSITION_RESULT)), 0);
+            if obj != 0 {
+                self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), result);
+            }
+        } else if self.retail_completion_delivery() == CompletionDelivery::Call {
             // Without the game's own completion trampoline, stand in for the
             // copy it would make into the file object.
             if obj != 0 {
@@ -429,9 +465,9 @@ impl Eapp {
             // into its stream object's result word, and the RLB library reads
             // that word back as the file size (`0x1801f0c8`): the open's
             // result is the bytes loaded, or the size for a bufferless open.
-            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), result);
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_POSITION_RESULT)), result);
         }
-        self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
+        self.write_guest_u32(req.wrapping_add(self.rq(REQ_STATUS)), STATUS_OK);
         info!(
             target: "EAPP_IMPORT",
             "retail open {:?} mode={} req={:#010x} obj={:#010x} buf={:#010x} len={} -> handle {} result={}",
@@ -459,7 +495,7 @@ impl Eapp {
             exists
         );
         self.write_guest_u32(
-            req.wrapping_add(REQ_STATUS),
+            req.wrapping_add(self.rq(REQ_STATUS)),
             if exists { STATUS_OK } else { STATUS_FAILED },
         );
         self.retail_queue_completion(req);
@@ -470,13 +506,13 @@ impl Eapp {
     /// whole file (Song Summoner's user list `/userdata` and its `S*.bin`
     /// save slots); any other op is the generic operation.
     fn retail_path_write(&mut self, area: u32, path_ptr: u32, req: u32) -> u32 {
-        let op = self.read_guest_u8(req.wrapping_add(REQ_OPERATION)).unwrap_or(0);
+        let op = self.read_guest_u8(req.wrapping_add(self.rq(REQ_OPERATION))).unwrap_or(0);
         let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
         if op != OP_WRITE_FILE || name.is_empty() {
             return self.retail_operation(req);
         }
-        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
-        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
+        let buffer = self.read_guest_u32(req.wrapping_add(self.rq(REQ_BUFFER))).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(self.rq(REQ_LENGTH))).unwrap_or(0);
         let data = if length < MAX_TRANSFER {
             self.read_guest_bytes(buffer, length as usize)
         } else {
@@ -496,9 +532,9 @@ impl Eapp {
             path.display(),
             written
         );
-        self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), if written { length } else { 0 });
+        self.write_guest_u32(req.wrapping_add(self.rq(REQ_SIZE_RESULT)), if written { length } else { 0 });
         self.write_guest_u32(
-            req.wrapping_add(REQ_STATUS),
+            req.wrapping_add(self.rq(REQ_STATUS)),
             if written { STATUS_OK } else { STATUS_FAILED },
         );
         self.retail_queue_completion(req);
@@ -506,20 +542,20 @@ impl Eapp {
     }
 
     fn retail_operation(&mut self, req: u32) -> u32 {
-        self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
+        self.write_guest_u32(req.wrapping_add(self.rq(REQ_STATUS)), STATUS_OK);
         self.retail_queue_completion(req);
         1
     }
 
     fn retail_perform(&mut self, req: u32) -> u32 {
-        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
-        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
-        let obj = self.read_guest_u32(req.wrapping_add(REQ_FILE_OBJECT)).unwrap_or(0);
-        let op = self.read_guest_u8(req.wrapping_add(REQ_OPERATION)).unwrap_or(0);
+        let buffer = self.read_guest_u32(req.wrapping_add(self.rq(REQ_BUFFER))).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(self.rq(REQ_LENGTH))).unwrap_or(0);
+        let obj = self.read_guest_u32(req.wrapping_add(self.rq(REQ_FILE_OBJECT))).unwrap_or(0);
+        let op = self.read_guest_u8(req.wrapping_add(self.rq(REQ_OPERATION))).unwrap_or(0);
         // RetailOS resolves the stream through the handle the game copies
         // into +0x2c (`0x180259a8` in the RLB library: `op+0x2c = [stream]`),
         // not through the file object, which titles reuse across files.
-        let cached = self.read_guest_u32(req.wrapping_add(REQ_HANDLE)).unwrap_or(0);
+        let cached = self.read_guest_u32(req.wrapping_add(self.rq(REQ_HANDLE))).unwrap_or(0);
         let handle = if cached != 0 && (cached as usize) <= self.retail_io.files.len() {
             cached
         } else {
@@ -528,8 +564,8 @@ impl Eapp {
         let got = if handle == 0 {
             0
         } else if op == OP_SEEK {
-            let offset = self.read_guest_u32(req.wrapping_add(REQ_SEEK_OFFSET)).unwrap_or(0) as i32;
-            let whence = self.read_guest_u8(req.wrapping_add(REQ_SEEK_WHENCE)).unwrap_or(0);
+            let offset = self.read_guest_u32(req.wrapping_add(self.rq(REQ_SEEK_OFFSET))).unwrap_or(0) as i32;
+            let whence = self.read_guest_u8(req.wrapping_add(self.rq(REQ_SEEK_WHENCE))).unwrap_or(0);
             let at = self.retail_file(handle).map_or(0, |f| {
                 let size = f.bytes.len() as i64;
                 let base = match whence {
@@ -540,7 +576,7 @@ impl Eapp {
                 f.position = (base + offset as i64).clamp(0, size) as usize;
                 f.position as u32
             });
-            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_POSITION_RESULT)), at);
             debug!(
                 target: "EAPP_IMPORT",
                 "retail seek req={:#010x} handle={} offset={} whence={} -> {}",
@@ -552,7 +588,7 @@ impl Eapp {
             // opened in the user area is read back with op 3 like any file.
             let n = self.retail_write_from_guest(handle, buffer, length);
             let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
-            self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_POSITION_RESULT)), at);
             n
         } else if buffer == 0 && length > 0 {
             self.retail_file(handle).map_or(0, |f| {
@@ -563,22 +599,28 @@ impl Eapp {
         } else {
             self.retail_read_into_guest(handle, buffer, length)
         };
-        if obj != 0 && self.retail_completion_delivery() == CompletionDelivery::Call {
+        if obj != 0 && self.retail_completion_delivery() == CompletionDelivery::Call && !self.nano_abi {
             self.write_guest_u32(obj.wrapping_add(FILE_OBJECT_RESULT), got);
         }
         if op != OP_SEEK {
             // RetailOS's worker (`0x001e3788` table: op 3 `0x001e3d90`, op 4
             // `0x001e3e2c`) stores the transferred byte count at +0x24.
-            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), got);
+            self.write_guest_u32(req.wrapping_add(self.rq(REQ_SIZE_RESULT)), got);
         }
-        let ok = op == OP_SEEK || length == 0 || (got == length && got > 0);
+        // The nano builds ask for up to the end of the file (Brain Challenge
+        // reads with length 0xffffffff); a transfer that stops there succeeds
+        // with the count in +0x2c.
+        let ok = op == OP_SEEK
+            || length == 0
+            || (got == length && got > 0)
+            || (self.nano_abi && got > 0);
         debug!(
             target: "EAPP_IMPORT",
             "retail perform req={:#010x} op={} handle={} buf={:#010x} len={} -> {} ok={}",
             req, op, handle, buffer, length, got, ok
         );
         self.write_guest_u32(
-            req.wrapping_add(REQ_STATUS),
+            req.wrapping_add(self.rq(REQ_STATUS)),
             if ok { STATUS_OK } else { STATUS_FAILED },
         );
         self.retail_queue_completion(req);
@@ -674,7 +716,7 @@ impl Eapp {
                 _ => 0,
             };
             if ordinal == 2 {
-                let handle = self.read_guest_u32(req.wrapping_add(REQ_HANDLE)).unwrap_or(0);
+                let handle = self.read_guest_u32(req.wrapping_add(self.rq(REQ_HANDLE))).unwrap_or(0);
                 if let Some(f) = self.retail_file(handle) {
                     path = format!("{} user={}", f.name, f.user);
                 }
