@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use super::{fliwheel_var, Eapp, PendingGuestCall, StagedFile, SAVE_DIR};
+use super::{fliwheel_var, Eapp, PendingGuestCall, StagedFile};
 
 const REQ_OPERATION: u32 = 0x04;
 const REQ_FILE_OBJECT: u32 = 0x08;
@@ -216,7 +216,7 @@ impl Eapp {
             .replace('\\', "/")
             .trim_start_matches('/')
             .replace("..", "_");
-        self.metadata.bundle_dir.join(SAVE_DIR).join(rel)
+        self.save_root().join(rel)
     }
 
     fn retail_register(&mut self, file: OpenFile) -> u32 {

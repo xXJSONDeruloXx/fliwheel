@@ -13021,13 +13021,23 @@ impl Eapp {
                 return Some(resources);
             }
         }
-        for save_dir in [SAVE_DIR, LEGACY_SAVE_DIR] {
-            let saved = self.metadata.bundle_dir.join(save_dir).join(normalized);
+        for root in [self.save_root(), self.metadata.bundle_dir.join(LEGACY_SAVE_DIR)] {
+            let saved = root.join(normalized);
             if saved.exists() {
                 return Some(saved);
             }
         }
         None
+    }
+
+    /// Where the title's saves live: `<bundle>/.fliwheel-saves`, or
+    /// `$FLIWHEEL_SAVE_ROOT/<title id>` so a test run can start from a clean
+    /// slate without touching the library.
+    pub(super) fn save_root(&self) -> PathBuf {
+        match fliwheel_var_os("SAVE_ROOT") {
+            Some(root) => PathBuf::from(root).join(&self.metadata.title),
+            None => self.metadata.bundle_dir.join(SAVE_DIR),
+        }
     }
 
     fn resolve_or_create_host_path(&self, path: &str) -> Option<PathBuf> {
@@ -13040,7 +13050,7 @@ impl Eapp {
             return None;
         }
 
-        let writable = self.metadata.bundle_dir.join(SAVE_DIR).join(normalized);
+        let writable = self.save_root().join(normalized);
         if let Some(parent) = writable.parent() {
             fs::create_dir_all(parent).ok()?;
         }
