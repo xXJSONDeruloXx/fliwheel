@@ -93,6 +93,18 @@ struct DesktopAudioVoice {
 
 const DESKTOP_AUDIO_VOICE_LIMIT: usize = 4;
 
+/// rodio's symphonia backend panics ("Seek errors should not occur during
+/// initialization") on some games' audio containers; treat that as an
+/// undecodable asset instead of letting it take the whole run down.
+fn decode_audio(file: File) -> Result<Decoder<BufReader<File>>, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Decoder::new(BufReader::new(file))
+    })) {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(_) => Err("decoder panicked on this container".to_string()),
+    }
+}
+
 impl DesktopAudio {
     fn new() -> Option<Self> {
         if std::env::var_os("EAPP_AUDIO_DISABLE").is_some() {
@@ -121,7 +133,7 @@ impl DesktopAudio {
         let Some(path) = path else { return };
         let decoded = File::open(path)
             .map_err(|e| e.to_string())
-            .and_then(|f| Decoder::new(BufReader::new(f)).map_err(|e| e.to_string()));
+            .and_then(decode_audio);
         let source = match decoded {
             Ok(s) => s,
             Err(err) => {
@@ -206,7 +218,7 @@ impl DesktopAudio {
                     continue;
                 }
             };
-            let source = match Decoder::new(BufReader::new(file)) {
+            let source = match decode_audio(file) {
                 Ok(source) => source,
                 Err(err) => {
                     warn!(

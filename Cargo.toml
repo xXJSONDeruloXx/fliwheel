@@ -3,7 +3,7 @@ members = ["core", "desktop"]
 exclude = ["vendor/armv4t_emu"]
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 debug = true
 [patch."https://github.com/daniel5151/armv4t_emu.git"]
 armv4t_emu = { path = "vendor/armv4t_emu" }
