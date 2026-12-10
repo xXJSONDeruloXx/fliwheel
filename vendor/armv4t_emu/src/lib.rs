@@ -43,6 +43,24 @@ pub mod reg;
 mod alignment;
 mod arm;
 mod example_mem;
+
+/// Per-instruction tracing, decided once: asking the logger on every
+/// instruction costs a filter walk even when the answer is no.
+#[inline(always)]
+pub(crate) fn trace_on() -> bool {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // 0 = not asked yet, 1 = off, 2 = on.
+    static ON: AtomicU8 = AtomicU8::new(0);
+    match ON.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let on = log::log_enabled!(target: "armv4t_emu::arm", log::Level::Trace);
+            ON.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+    }
+}
 mod exception;
 mod mode;
 mod thumb;

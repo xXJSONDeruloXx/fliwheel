@@ -227,7 +227,7 @@ impl Cpu {
         let cpsr = self.reg[reg::CPSR];
 
         #[cfg(not(feature = "advanced_disasm"))]
-        {
+        if crate::trace_on() {
             let cflags = cpsr.extract(28, 4);
             trace!(
                 "ARM: pc: {:#010x}, inst: {:#010x}, cond: {:#03x}, cflags: {:04b}",
@@ -269,7 +269,9 @@ impl Cpu {
         }
 
         if !cond_met(cond, cpsr) {
-            trace!("cond not met");
+            if crate::trace_on() {
+                trace!("cond not met");
+            }
             return true;
         }
 

@@ -106,7 +106,7 @@ impl Cpu {
         let v = cpsr.get_bit(cpsr::V);
 
         #[cfg(not(feature = "advanced_disasm"))]
-        {
+        if crate::trace_on() {
             trace!("THM: pc: {:#010x}, inst: {:#06x}", pc, inst);
             trace!("Instruction: {:?}", inst_type);
         }

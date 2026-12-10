@@ -685,6 +685,7 @@ pub struct Eapp {
     header: EappHeader,
     imports: Vec<BoundImport>,
     trampoline_to_import: HashMap<u32, usize>,
+    trampoline_span: u32,
     logged_imports: HashSet<(String, u32)>,
     /// The image imports the nano 3G / classic framework table (`nano.rs`).
     nano_abi: bool,
@@ -750,6 +751,11 @@ pub struct Eapp {
     input_script_wheel_frame: Option<u64>,
     /// Total CPU steps executed (for throttling DMA present checks)
     step_counter: u64,
+    hang_watch: (u64, u64),
+    hang_limit: u64,
+    /// Per-instruction diagnostics, read from the environment once:
+    /// (FLIWHEEL_PC_HIST, EAPP_STRING_TRACE).
+    pc_hooks: (bool, bool),
     pending_guest_calls: VecDeque<PendingGuestCall>,
     /// Number of callbacks that were already due when the current callback
     /// batch began. Callbacks queued while servicing one of those callbacks
@@ -1195,6 +1201,7 @@ impl Eapp {
             header: image.header,
             imports,
             trampoline_to_import,
+            trampoline_span: trampoline_addr.wrapping_sub(TRAMPOLINE_BASE),
             logged_imports: HashSet::new(),
             nano_abi,
             nano_next_name: 0,
@@ -1228,6 +1235,9 @@ impl Eapp {
             stop_frame: Self::parse_stop_frame_env(),
             input_script_wheel_frame: None,
             step_counter: 0,
+            hang_watch: (0, 0),
+            hang_limit: fliwheel_var_os("EAPP_HANG_STEPS").and_then(|v| v.to_string_lossy().parse().ok()).unwrap_or(200_000_000),
+            pc_hooks: (std::env::var_os("FLIWHEEL_PC_HIST").is_some(), string_trace_enabled()),
             pending_guest_calls: VecDeque::new(),
             guest_callback_batch_remaining: 0,
             staged_files: HashMap::new(),
@@ -2096,6 +2106,21 @@ impl Eapp {
         // DMA-only frame present. Throttle to ~every 10K steps to avoid overhead.
         // Only inject if no GL frame is currently active (avoid double-begin).
         self.step_counter += 1;
+        // A frame that never ends: say where the guest is spinning, once.
+        if self.frame_counter != self.hang_watch.0 {
+            self.hang_watch = (self.frame_counter, self.step_counter);
+        } else if self.step_counter - self.hang_watch.1 == self.hang_limit {
+            let mode = self.cpu.mode();
+            let regs: Vec<String> = (0..16u8).map(|r| format!("{:08x}", self.cpu.reg_get(mode, r))).collect();
+            warn!(
+                target: "EAPP",
+                "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
+                self.frame_counter,
+                self.hang_limit,
+                self.format_recent_pcs(),
+                regs.join(" ")
+            );
+        }
         if self.bus.hw_dma_dirty
             && self.live_gl.is_some()
             && self.step_counter % 10000 == 0
@@ -2116,6 +2141,8 @@ impl Eapp {
         self.bus.previous_lr = self.bus.pending_lr;
         self.bus.pending_pc = pc;
         self.bus.watch_frame = self.frame_counter;
+        // Only write watchpoints read the register snapshot.
+        if self.bus.watch.is_some() {
         let mode = self.cpu.mode();
         for idx in 0..4 {
             self.bus.pending_regs[idx] = self.cpu.reg_get(mode, idx as u8);
@@ -2123,6 +2150,7 @@ impl Eapp {
         self.bus.pending_lr = self.cpu.reg_get(mode, reg::LR);
         self.bus.pending_sp = self.cpu.reg_get(mode, reg::SP);
         self.bus.trace_memcpy(pc);
+        }
         if pc == BOOTSTRAP_RETURN_PC || (pc == 0 && self.bootstrap_phase != BootstrapPhase::Done) {
             self.handle_bootstrap_return();
             return Ok(());
@@ -2131,9 +2159,12 @@ impl Eapp {
             self.handle_guest_callback_return();
             return Ok(());
         }
-        if let Some(&import_idx) = self.trampoline_to_import.get(&pc) {
-            self.handle_import(import_idx)?;
-            return Ok(());
+        // Trampolines sit in one contiguous block: test the range before hashing.
+        if pc.wrapping_sub(TRAMPOLINE_BASE) < self.trampoline_span {
+            if let Some(&import_idx) = self.trampoline_to_import.get(&pc) {
+                self.handle_import(import_idx)?;
+                return Ok(());
+            }
         }
 
         // Tetris parsed-resource RE shim for AsyncFileIO:0 wav streaming.
@@ -2378,10 +2409,14 @@ impl Eapp {
             );
         }
 
-        self.count_guest_pc(pc);
+        if self.pc_hooks.0 {
+            self.count_guest_pc(pc);
+        }
         self.control_trace_pc(pc);
         self.observe_audio_guest_pc(pc);
-        self.maybe_trace_string_path(pc);
+        if self.pc_hooks.1 {
+            self.maybe_trace_string_path(pc);
+        }
         self.maybe_trace_guest_pc(pc);
 
         self.maybe_patch_guest_state(pc);
@@ -12685,7 +12720,7 @@ impl Eapp {
     /// for distinguishing a missing host callback from a guest-side object
     /// contract without changing the default execution path.
     fn maybe_trace_guest_pc(&mut self, pc: u32) {
-        if !self.guest_pc_trace_pcs.contains(&pc) {
+        if self.guest_pc_trace_pcs.is_empty() || !self.guest_pc_trace_pcs.contains(&pc) {
             return;
         }
         let hit = {
@@ -13196,9 +13231,13 @@ fn texgen_verbose_enabled() -> bool {
 }
 
 fn string_trace_enabled() -> bool {
-    env_os("EAPP_STRING_TRACE")
-        .map(|v| v.to_string_lossy() == "1")
-        .unwrap_or(false)
+    // Asked once per guest instruction: read the environment once.
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        env_os("EAPP_STRING_TRACE")
+            .map(|v| v.to_string_lossy() == "1")
+            .unwrap_or(false)
+    })
 }
 
 fn array_summary(def: Option<&live_gl::LiveArrayDef>) -> String {
@@ -13240,7 +13279,15 @@ impl EappBus {
             .is_none_or(|(start, end)| (start..=end).contains(&self.watch_frame))
     }
 
+    #[inline(always)]
     fn record_watch_hit(&mut self, width: u8, addr: u32, val: u32) {
+        if self.watch.is_some() {
+            self.record_watch_hit_slow(width, addr, val);
+        }
+    }
+
+    #[inline(never)]
+    fn record_watch_hit_slow(&mut self, width: u8, addr: u32, val: u32) {
         let Some((start, end)) = self.watch else {
             return;
         };
@@ -13306,10 +13353,16 @@ impl EappBus {
         );
     }
 
+    /// Runs on every guest read: keep the no-watch case inline.
+    #[inline(always)]
     fn trace_watch_read(&mut self, width: u8, offset: u32, value: u32) {
-        if self.watch_read_remaining == 0 {
-            return;
+        if self.watch_read_remaining != 0 {
+            self.trace_watch_read_slow(width, offset, value);
         }
+    }
+
+    #[inline(never)]
+    fn trace_watch_read_slow(&mut self, width: u8, offset: u32, value: u32) {
         if !self.watch_frame_enabled() {
             return;
         }
