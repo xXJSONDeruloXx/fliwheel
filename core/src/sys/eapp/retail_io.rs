@@ -510,12 +510,10 @@ impl Eapp {
         // Accepting the request is what the return reports (`0x001e36c8`
         // returns non-zero once queued); Royal Solitaire's seek wrapper only
         // marks the operation in flight on a non-zero answer and otherwise
-        // resubmits forever. Keep the byte count for transfers that moved data.
-        if handle == 0 {
-            0
-        } else {
-            got.max(1)
-        }
+        // resubmits forever. The answer is exactly 1, never the byte count
+        // (nano 3G `0x081e3800` ends `mov r0, #1`): Phase stores `result ^ 1`
+        // as its stream error flag, so any other value fails the read.
+        u32::from(handle != 0)
     }
 
     fn retail_store_open(&mut self, path_ptr: u32, record: u32) -> u32 {

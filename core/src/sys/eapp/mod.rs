@@ -7011,7 +7011,17 @@ impl Eapp {
                 if matches!(self.metadata.title.as_str(), "1B200" | "12345") {
                     self.alloc_game_heap(len)
                 } else {
-                    self.alloc_zeroed(len)
+                    let ptr = self.alloc_zeroed(len);
+                    // RetailOS puts a block header in front of every
+                    // allocation, so two blocks never touch. The Gameloft
+                    // engine (Asphalt 4, Real Soccer 2009) requests its
+                    // arenas one by one and coalesces free blocks by
+                    // address: arenas that touch merge into a block that
+                    // spans two of them and the free lists are overwritten.
+                    if ptr != 0 {
+                        self.next_alloc = self.next_alloc.saturating_add(0x10);
+                    }
+                    ptr
                 }
             }
             9 => {
@@ -12630,6 +12640,50 @@ impl Eapp {
             ));
         }
 
+        // Argument registers that point at text: file names and resource keys
+        // are what a probe on a loader or lookup routine is usually after.
+        for (index, value) in regs.iter().take(4).enumerate() {
+            let text = self
+                .read_guest_bytes(*value, 96)
+                .map(|bytes| {
+                    bytes
+                        .iter()
+                        .take_while(|b| (0x20..0x7f).contains(*b))
+                        .map(|b| *b as char)
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            if text.len() >= 3 {
+                details.push_str(&format!(" r{}_text={:?}", index, text));
+            }
+        }
+
+        // `FLIWHEEL_EAPP_PC_TRACE_DUMP=5:40,4+c*:20` dumps 0x40 bytes at r5 and
+        // 0x20 bytes at the pointer stored at r4+0xc (all numbers hex).
+        if let Ok(spec) = fliwheel_var("EAPP_PC_TRACE_DUMP") {
+            let hex = |s: &str| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok();
+            for item in spec.split(',') {
+                let Some((what, len)) = item.split_once(':') else { continue };
+                let deref = what.ends_with('*');
+                let what = what.trim_end_matches('*');
+                let (reg_name, off) = what.split_once('+').unwrap_or((what, "0"));
+                let (Some(index), Some(off), Some(len)) = (hex(reg_name), hex(off), hex(len)) else {
+                    continue;
+                };
+                let mut addr = self.cpu.reg_get(mode, (index & 15) as u8).wrapping_add(off);
+                if deref {
+                    addr = self.read_guest_u32(addr).unwrap_or(0);
+                }
+                let words = self
+                    .read_guest_words(addr, (len as usize + 3) / 4)
+                    .iter()
+                    .map(|w| format!("{:08x}", w))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                details.push_str(&format!(" [{}@{:#010x}: {}]", item, addr, words));
+            }
+        }
+
         if self.metadata.title == "55555" && fliwheel_var_os("EAPP_PC_TRACE_DETAIL").is_some() {
             let global = 0x180c_bd80;
             let nav = 0x180c_954c;
@@ -13968,7 +14022,42 @@ fn canonical_title(bundle_dir: &Path, executable_path: &Path) -> String {
     dir_name
 }
 
+/// The value element that follows `<key>name</key>` in one XML plist dict.
+fn plist_value_after<'a>(dict: &'a str, name: &str, tag: &str) -> Option<&'a str> {
+    let key = format!("<key>{}</key>", name);
+    let rest = &dict[dict.find(&key)? + key.len()..];
+    let open = format!("<{}>", tag);
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix(open.as_str())?;
+    Some(rest[..rest.find(&format!("</{}>", tag))?].trim())
+}
+
+/// The executable `Manifest.plist` lists for a games platform. Platform 1 is
+/// the 5G/5.5G iPod, the device this runner models; platform 2 and later are
+/// builds for the nano 3G, classic and nano 4G, which import other modules.
+fn manifest_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
+    let text = fs::read_to_string(bundle_dir.join("Manifest.plist")).ok()?;
+    let start = text.find("<key>Platforms</key>")?;
+    let list = &text[start..];
+    let list = &list[..list.find("</array>")?];
+    for dict in list.split("<dict>").skip(1) {
+        let id = plist_value_after(dict, "PlatformID", "integer").and_then(|v| v.parse().ok());
+        if id != Some(platform) {
+            continue;
+        }
+        let rel = plist_value_after(dict, "ExecutablePath", "string")?;
+        let path = bundle_dir.join(rel);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 fn find_game_executable(bundle_dir: &Path) -> Result<PathBuf, EappBuildError> {
+    if let Some(path) = manifest_platform_executable(bundle_dir, 1) {
+        return Ok(path);
+    }
     let exe_dir = bundle_dir.join("Executables");
     let mut bins = fs::read_dir(&exe_dir)
         .map_err(|_| EappBuildError::MissingExecutable(bundle_dir.display().to_string()))?
