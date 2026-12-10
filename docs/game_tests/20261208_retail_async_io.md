@@ -25,6 +25,10 @@ measured contract is documented in siggifly's `eapp-loader`
 | `#2` | perform by op byte: 5 seek (`+0x0c`/`+0x10`), transfers by the file's open mode, result in `+0x24`, `[obj+8]`, position in `+0x28` | r0 |
 | `#12/#16/#14` | synchronous save store (open/write/close commits) | — |
 
+Correction (2026-12-10): the transfer direction is the op byte's (3 read,
+4 write), open mode 1 is the user area rather than a write, and `#4`/`#5`
+have path forms; see [`20261210_retail_path_ops.md`](20261210_retail_path_ops.md).
+
 Every operation queues exactly one completion through the existing
 between-frame guest-callback dispatcher. Saves (`*.sav`, `*.savN`,
 `savefile.dat`) live in the bundle's `.fliwheel-saves/` directory and are always

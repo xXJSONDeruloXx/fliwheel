@@ -6,9 +6,9 @@ executable, runs its ARM code, and stands in for the iPod's game runtime
 
 ## Games
 
-fliwheel launches all 63 bundles of the decrypted iPod games set. **39 reach
+fliwheel launches all 63 bundles of the decrypted iPod games set. **42 reach
 real gameplay**, 9 get partway, 5 stop at name entry under the generic test
-driver and 10 do not work yet. Every screenshot below is a frame fliwheel
+driver and 7 do not work yet. Every screenshot below is a frame fliwheel
 rendered itself.
 
 The status comes from the headed tour of the whole set on 2026-12-10
@@ -16,11 +16,13 @@ The status comes from the headed tour of the whole set on 2026-12-10
 [contact sheets](docs/evidence/20261210_play)). The tour's generic input
 cannot get past some menus, so Vortex, PAC-MAN 1.0, Mini Golf 1.0,
 Mahjong 1.0, LOST and musika are shown from the title-specific play runs of
-2026-12-08 ([matrix](docs/game_tests/20261208_matrix.md)).
+2026-12-08 ([matrix](docs/game_tests/20261208_matrix.md)). Song Summoner,
+Crystal Defenders and Tiger Woods were fixed after the tour
+([report](docs/game_tests/20261210_retail_path_ops.md)).
 Vortex, Vortex Demo and PAC-MAN 1.0 need the live-GL options shown under
 [Quick start](#quick-start).
 
-### Playable (39)
+### Playable (42)
 
 Reaches real gameplay.
 
@@ -34,7 +36,8 @@ Reaches real gameplay.
 <tr><td align="center" valign="top" width="25%"><img src="docs/images/games/1C300.png" width="200" alt="musika"><br><b>musika</b> <code>1C300</code><br><sub>Songs to the results screen</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/1D000.png" width="200" alt="Phase"><br><b>Phase</b> <code>1D000</code><br><sub>Soundtrack highway</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/20000.png" width="200" alt="Bomberman"><br><b>Bomberman</b> <code>20000</code><br><sub>Normal mode levels</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/20002.png" width="200" alt="Lode Runner"><br><b>Lode Runner</b> <code>20002</code><br><sub>Stage select, levels</sub></td></tr>
 <tr><td align="center" valign="top" width="25%"><img src="docs/images/games/22014.png" width="200" alt="CSI Miami"><br><b>CSI Miami</b> <code>22014</code><br><sub>Dialogue, tutorial</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22020.png" width="200" alt="Asphalt 4"><br><b>Asphalt 4</b> <code>22020</code><br><sub>Race with HUD</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22022.png" width="200" alt="Wonder Blocks"><br><b>Wonder Blocks</b> <code>22022</code><br><sub>Levels, score</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/23000.png" width="200" alt="Chalkboard Sports Baseball"><br><b>Chalkboard Sports Baseball</b> <code>23000</code><br><sub>Lineup, at-bat</sub></td></tr>
 <tr><td align="center" valign="top" width="25%"><img src="docs/images/games/25002.png" width="200" alt="Cake Mania 3"><br><b>Cake Mania 3</b> <code>25002</code><br><sub>Story, baking</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/33333.png" width="200" alt="Texas Hold'em 1.0"><br><b>Texas Hold'em 1.0</b> <code>33333</code><br><sub>Table, flop</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/33353.png" width="200" alt="Texas Hold'em 1.1"><br><b>Texas Hold'em 1.1</b> <code>33353</code><br><sub>Table, flop</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/50514.png" width="200" alt="Royal Solitaire"><br><b>Royal Solitaire</b> <code>50514</code><br><sub>Aces Up and variants</sub></td></tr>
-<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/50533.png" width="200" alt="Sudoku"><br><b>Sudoku</b> <code>50533</code><br><sub>Tutorial, board</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/77777.png" width="200" alt="Mahjong 1.0"><br><b>Mahjong 1.0</b> <code>77777</code><br><sub>Board, 30 pairs cleared</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/88888.png" width="200" alt="Mini Golf 1.0"><br><b>Mini Golf 1.0</b> <code>88888</code><br><sub>Every course, score card</sub></td></tr>
+<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/50533.png" width="200" alt="Sudoku"><br><b>Sudoku</b> <code>50533</code><br><sub>Tutorial, board</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/77777.png" width="200" alt="Mahjong 1.0"><br><b>Mahjong 1.0</b> <code>77777</code><br><sub>Board, 30 pairs cleared</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/88888.png" width="200" alt="Mini Golf 1.0"><br><b>Mini Golf 1.0</b> <code>88888</code><br><sub>Every course, score card</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/24000.png" width="200" alt="SONG SUMMONER"><br><b>SONG SUMMONER</b> <code>24000</code><br><sub>Story battles; saves persist</sub></td></tr>
+<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/24002.png" width="200" alt="CRYSTAL DEFENDERS"><br><b>CRYSTAL DEFENDERS</b> <code>24002</code><br><sub>Stage select, placing units</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/15038.png" width="200" alt="Tiger Woods PGA TOUR"><br><b>Tiger Woods PGA TOUR</b> <code>15038</code><br><sub>Menus and the course</sub></td></tr>
 </table>
 
 ### Partial (9)
@@ -56,14 +59,13 @@ Boots and takes input; the generic tour driver could not confirm the name, so ga
 <tr><td align="center" valign="top" width="25%"><img src="docs/images/games/25000.png" width="200" alt="Slyder Adventures"><br><b>Slyder Adventures</b> <code>25000</code><br><sub>Name entry</sub></td></tr>
 </table>
 
-### Not working (10)
+### Not working (7)
 
 Blank, stuck, corrupt or faulting.
 
 <table>
-<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/12104.png" width="200" alt="Peggle 1.1"><br><b>Peggle 1.1</b> <code>12104</code><br><sub>Dark-blue tint, no board</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/15036.png" width="200" alt="The Sims DJ"><br><b>The Sims DJ</b> <code>15036</code><br><sub>Guest fault after name entry</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/15038.png" width="200" alt="Tiger Woods PGA TOUR"><br><b>Tiger Woods PGA TOUR</b> <code>15038</code><br><sub>Blank after boot</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/18000.png" width="200" alt="Sonic The Hedgehog"><br><b>Sonic The Hedgehog</b> <code>18000</code><br><sub>Scanline noise</sub></td></tr>
-<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/21002.png" width="200" alt="Chess and Backgammon Classics"><br><b>Chess and Backgammon Classics</b> <code>21002</code><br><sub>Stuck on the title logo</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/21004.png" width="200" alt="Block Breaker Deluxe"><br><b>Block Breaker Deluxe</b> <code>21004</code><br><sub>Mostly black play field</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22012.png" width="200" alt="UNO"><br><b>UNO</b> <code>22012</code><br><sub>Blank after boot</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22018.png" width="200" alt="Real Soccer 2009"><br><b>Real Soccer 2009</b> <code>22018</code><br><sub>White-washed title, no progress</sub></td></tr>
-<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/24000.png" width="200" alt="SONG SUMMONER"><br><b>SONG SUMMONER</b> <code>24000</code><br><sub>Stuck on "Updating Settings"</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/24002.png" width="200" alt="CRYSTAL DEFENDERS"><br><b>CRYSTAL DEFENDERS</b> <code>24002</code><br><sub>Blank gradient</sub></td></tr>
+<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/12104.png" width="200" alt="Peggle 1.1"><br><b>Peggle 1.1</b> <code>12104</code><br><sub>Dark-blue tint, no board</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/15036.png" width="200" alt="The Sims DJ"><br><b>The Sims DJ</b> <code>15036</code><br><sub>Guest fault after name entry</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/18000.png" width="200" alt="Sonic The Hedgehog"><br><b>Sonic The Hedgehog</b> <code>18000</code><br><sub>Scanline noise</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/21002.png" width="200" alt="Chess and Backgammon Classics"><br><b>Chess and Backgammon Classics</b> <code>21002</code><br><sub>Stuck on the title logo</sub></td></tr>
+<tr><td align="center" valign="top" width="25%"><img src="docs/images/games/21004.png" width="200" alt="Block Breaker Deluxe"><br><b>Block Breaker Deluxe</b> <code>21004</code><br><sub>Mostly black play field</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22012.png" width="200" alt="UNO"><br><b>UNO</b> <code>22012</code><br><sub>Blank after boot</sub></td><td align="center" valign="top" width="25%"><img src="docs/images/games/22018.png" width="200" alt="Real Soccer 2009"><br><b>Real Soccer 2009</b> <code>22018</code><br><sub>White-washed title, no progress</sub></td></tr>
 </table>
 
 ## Quick start
