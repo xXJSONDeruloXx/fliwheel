@@ -136,3 +136,53 @@ the pointed-to buffers, then diff it against the host's calls.
 - A games-capable iPod nano 3G (S5L8702) holds a purchased title with two builds (platform 1 = iPod 5G, platform 2 = nano 3G), one `.sinf` per build for the same account, and an `IC-Info.sidb` of 1652 bytes (`00 06 00 02` header, then 103 encrypted AES blocks) with **no `iEKInfo`**. So on the nano 3G the account keys live only in `IC-Info.sidb`.
 - The wInd3x bootrom exploit works on that nano 3G through usbipd (DFU `05ac:1223`), including the bootrom AES routine at `0x20001f04` (key 1 = GID, key 2 = UID). A small `aesx` subcommand runs it on 0x40-byte chunks. Fed raw `IC-Info.sidb` blocks (from offset 0 or 4), neither the GID nor the UID key gives structure, so the keystore is not encrypted directly with a hardware key; the key is derived (on the 5G, siggifly traced the input to the NOR FireWire GUID).
 - The nano 3G 1.1.3 RetailOS (`osos`, IMG1 format 3) is being decrypted on the device with wInd3x (about 770 bytes/s, resumable). Next: find the `IC-Info.sidb` reader in it, reproduce its key derivation with the device's AES, decrypt the keystore, then take the account key through the existing `ipgdec` chain to decrypt the platform-1 (5G) executable.
+
+## Update (10 Dec): nano 3G keys extracted, an encrypted title loads (route 4b, done)
+
+- **Result.** `scripts/encrypted/n3g_keys.py` recovers the content key and IV of every DRM executable in a bundle synced
+  to a nano 3G, in about 4 seconds, with no device attached. Both builds of the purchased title on the test nano 3G
+  (platform 1 and platform 2) decrypt to images that start with the full eApp header, and `eapp <bundle> --headless`
+  loads the encrypted bundle with the resulting `keys.txt` (and refuses it with an empty one).
+- **How.** The tool runs the nano 3G RetailOS 1.1.3 FairPlay routines themselves under Unicorn instead of reimplementing
+  them (they are control-flow flattened, with XOR-scrambled file names): context create `0x080541c4`, eApp open
+  `0x082b7508` (executable, Manifest digest, `.sinf`), decrypt `0x08050bbc`. Heap, mutexes, the RNG, whole-file reads, the
+  hardware SHA-1 driver (`0x08044f40`) and the hardware AES driver (`0x08017efc`) are replaced by host code. The firmware
+  ends by handing a plain 16-byte key and IV to the AES engine with key type 0 (caller key); the tool records that call.
+- **Inputs, all from the owner's device:** the decrypted `osos` payload (wInd3x), the 8-byte FireWire GUID (SysCfg `FwId`
+  in the NOR dump, or `--guid`), `iPod_Control/iTunes/IC-Info.sidb`, and the game bundle.
+- **The keystore key is software-derived from the GUID alone.** No fused key (GID/UID) is requested anywhere on the path,
+  which is why feeding raw `IC-Info.sidb` blocks to the bootrom AES gave nothing. With the right GUID the heap holds the
+  plaintext keystore (`sean` > `grup` > `head`/`guid`, then `user` > `key ` > `valu`, `type`); with a wrong one the
+  firmware goes on to discard the file.
+- **The nano 3G scheme is not the 5G one.** The account key from the keystore does not unwrap `priv` with plain
+  AES-CBC (no IV tried gives the content key at any offset), and the executable's IV is derived by the firmware: it is
+  not the `.sinf` `iviv`. So the tool writes `content <exe> <key> <iv>` lines, and `fairplay.rs` now accepts that
+  optional fourth field (without it the `iviv` is used, as before).
+- **Reproduce:** `python scripts/encrypted/n3g_keys.py --osos osos-1.1.3.bin --nor nor0.bin --itunes <copy of
+  iPod_Control/iTunes> --out %APPDATA%/fliwheel/keys.txt <bundle>...` (needs `unicorn` and `pycryptodome`; the payload is
+  checked by SHA-256, since the addresses are those of 1.1.3). Controls: a wrong GUID stops at the keystore; a title
+  whose account is not on the iPod is refused by the firmware's own check.
+- **Open:** the test bundle was copied without its resources (only `Manifest.plist` and `Executables/`), so it has no
+  matrix row yet: copy the whole `iPod_Control/games_RO/15036` directory and drive it like the others. The 12 accounts
+  of the preservation VM still need a nano 3G (or classic) that is authorised for them; this route covers titles on a
+  nano 3G the user owns.
+
+## Update (10 Dec, later): keys for the whole preservation set, no device attached
+
+- iTunes in the preservation VM will mint a nano 3G keystore for a **software** nano 3G. Besides a
+  real nano 3G SysInfoExtended it needs the device's FairPlay sync request (`rbsync`), which the
+  1.1.3 firmware builds in software from the GUID and the clock; the firmware routine run under
+  Unicorn produces one iTunes accepts. Three sync rounds of five accounts grew one keystore to all
+  12 accounts (199 keys, 23 652 bytes).
+- One game per account is enough: the keystore holds every key of each account, and the `.sinf`
+  files in the store packages are the ones iTunes copies to a device.
+- `n3g_keys.py` over every encrypted executable found locally (128 in 66 bundles): **120 keys**,
+  each checked by decrypting to an eApp image. The 8 without a key belong to six accounts that are
+  not authorised in the VM (firmware error -42004).
+- Nano 4G builds (platform 4) carry `Digest2` in the manifest, which the 3G firmware does not
+  compute. `n3g_keys.py` reads the digest the firmware compares against and hands it back; the key
+  path behind the check works for those builds too.
+- With the resulting `keys.txt`, `eapp <bundle> --headless --cycles 30000000` exits 0 for 45 of the
+  49 bundles of the "All iPods" set. The other four decrypt and then fault in the emulator:
+  Cubis 2 (13100), Phase (1D000), Real Soccer 2009 (22018), Asphalt 4 (22020).
+- Tooling and notes for the VM side live in the private `n3g-fairplay` repository.
