@@ -12,7 +12,7 @@ the iPod with video) and, for 49 of the 63 titles, a **nano** build
 table and is compiled for ARMv5. fliwheel runs both; select the nano build
 with `FLIWHEEL_PLATFORM=2`.
 
-**5G builds:** all 63 launch; **50 reach real gameplay**, 7 get partway and
+**5G builds:** all 63 launch; **51 reach real gameplay**, 6 get partway and
 6 do not work yet. **nano builds:** support is new (2026-12-10); of the first
 27 tested, 24 play and 3 are partial. Each card below shows
 the 5G screenshot and, where tested, the nano one; every screenshot is a
@@ -26,7 +26,7 @@ since ([matrix](docs/game_tests/20261208_matrix.md),
 Vortex Demo and PAC-MAN 1.0 need the live-GL options shown under
 [Quick start](#quick-start).
 
-### Playable (50)
+### Playable (51)
 
 The 5G build reaches real gameplay.
 
@@ -47,17 +47,16 @@ The 5G build reaches real gameplay.
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/24002.png" width="150" alt="CRYSTAL DEFENDERS 5G"><br><b>CRYSTAL DEFENDERS</b> <code>24002</code><br><sub><b>5G:</b> Stage select, placing units<br><b>nano:</b> not tested yet</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/15038.png" width="150" alt="Tiger Woods PGA TOUR 5G"><br><b>Tiger Woods PGA TOUR</b> <code>15038</code><br><sub><b>5G:</b> Menus and the course<br><b>nano:</b> not tested yet</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/25000.png" width="150" alt="Slyder Adventures 5G"><br><b>Slyder Adventures</b> <code>25000</code><br><sub><b>5G:</b> Levels in play<br><b>nano:</b> not tested yet</sub></td></tr>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/25002.png" width="150" alt="Cake Mania 3 5G"><br><b>Cake Mania 3</b> <code>25002</code><br><sub><b>5G:</b> Story, baking<br><b>nano:</b> not tested yet</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/33333.png" width="150" alt="Texas Hold'em 1.0 5G"><br><b>Texas Hold'em 1.0</b> <code>33333</code><br><sub><b>5G:</b> Table, flop<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/33353.png" width="150" alt="Texas Hold'em 1.1 5G"><br><b>Texas Hold'em 1.1</b> <code>33353</code><br><sub><b>5G:</b> Table, flop<br><b>nano:</b> not tested yet</sub></td></tr>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/50514.png" width="150" alt="Royal Solitaire 5G"><br><b>Royal Solitaire</b> <code>50514</code><br><sub><b>5G:</b> Aces Up and variants<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/50533.png" width="150" alt="Sudoku 5G"><br><b>Sudoku</b> <code>50533</code><br><sub><b>5G:</b> Tutorial, board<br><b>nano:</b> not tested yet</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/66686.png" width="150" alt="Tetris 1.2 5G"><br><b>Tetris 1.2</b> <code>66686</code><br><sub><b>5G:</b> Falling pieces<br><b>nano:</b> not tested yet</sub></td></tr>
-<tr><td align="center" valign="top" width="33%"><img src="docs/images/games/77777.png" width="150" alt="Mahjong 1.0 5G"><br><b>Mahjong 1.0</b> <code>77777</code><br><sub><b>5G:</b> Board, 30 pairs cleared<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/88888.png" width="150" alt="Mini Golf 1.0 5G"><br><b>Mini Golf 1.0</b> <code>88888</code><br><sub><b>5G:</b> Every course, score card<br><b>nano:</b> no nano build</sub></td></tr>
+<tr><td align="center" valign="top" width="33%"><img src="docs/images/games/77777.png" width="150" alt="Mahjong 1.0 5G"><br><b>Mahjong 1.0</b> <code>77777</code><br><sub><b>5G:</b> Board, 30 pairs cleared<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/88888.png" width="150" alt="Mini Golf 1.0 5G"><br><b>Mini Golf 1.0</b> <code>88888</code><br><sub><b>5G:</b> Every course, score card<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/22012.png" width="150" alt="UNO 5G"> <img src="docs/images/games/22012_nano.png" width="150" alt="UNO nano"><br><b>UNO</b> <code>22012</code><br><sub><b>5G:</b> Card table, hands<br><b>nano:</b> playable, Card table</sub></td></tr>
 </table>
 
-### Partial (7)
+### Partial (6)
 
 Boots into menus or a first scene, with a rendering or input gap before full play.
 
 <table>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/14008.png" width="150" alt="Tamagotchi Round the World 5G"> <img src="docs/images/games/14008_nano.png" width="150" alt="Tamagotchi Round the World nano"><br><b>Tamagotchi Round the World</b> <code>14008</code><br><sub><b>5G:</b> Mission 1; mission scene partly corrupt<br><b>nano:</b> playable, Mission 1</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/66666.png" width="150" alt="Tetris 1.0 5G"><br><b>Tetris 1.0</b> <code>66666</code><br><sub><b>5G:</b> Name entry (live GL); wheel input not taken<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/77770.png" width="150" alt="Mahjong 1.1 5G"><br><b>Mahjong 1.1</b> <code>77770</code><br><sub><b>5G:</b> Menus, layout selection<br><b>nano:</b> not tested yet</sub></td></tr>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/88908.png" width="150" alt="Mini Golf 1.1 5G"><br><b>Mini Golf 1.1</b> <code>88908</code><br><sub><b>5G:</b> Menus<br><b>nano:</b> not tested yet</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/22000.png" width="150" alt="Pirates of the Caribbean 5G"> <img src="docs/images/games/22000_nano.png" width="150" alt="Pirates of the Caribbean nano"><br><b>Pirates of the Caribbean</b> <code>22000</code><br><sub><b>5G:</b> Title menu; faults on entering play<br><b>nano:</b> partial, Story screens</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/15010.png" width="150" alt="Spore Origins 5G"> <img src="docs/images/games/15010_nano.png" width="150" alt="Spore Origins nano"><br><b>Spore Origins</b> <code>15010</code><br><sub><b>5G:</b> Cell stage, garbled text<br><b>nano:</b> playable, Primordial Ooze, tutorial</sub></td></tr>
-<tr><td align="center" valign="top" width="33%"><img src="docs/images/games/22012.png" width="150" alt="UNO 5G"> <img src="docs/images/games/22012_nano.png" width="150" alt="UNO nano"><br><b>UNO</b> <code>22012</code><br><sub><b>5G:</b> In game; highlighted menu text missing<br><b>nano:</b> playable, Card table</sub></td></tr>
 </table>
 
 ### Not working (6)

@@ -1168,8 +1168,12 @@ impl RetailGl {
                 }
                 // The register is the ink of an alpha-only texture when no
                 // colour array supplies one (SAT Prep's black question text).
+                // Built-in pipeline 16 is texture times the colour register:
+                // UNO draws all its coloured text with it (highlighted menu
+                // items, the name being typed); no title seen uses it with
+                // an unrelated register.
                 if self.modulate != [1.0; 4]
-                    && (!self.no_modulate || (tex_alpha_only && !colour_array))
+                    && (!self.no_modulate || self.pipeline == 16 || (tex_alpha_only && !colour_array))
                 {
                     for (v, m) in rgb.iter_mut().zip(&self.modulate) {
                         *v = (*v as f32 * m).round().clamp(0.0, 255.0) as u8;
