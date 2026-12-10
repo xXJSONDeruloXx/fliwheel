@@ -1,13 +1,8 @@
 # fliwheel
 
-`fliwheel` is a clean working repository for progressively improving emulation of
-decrypted iPod click-wheel games.
-
-The initial code baseline is the decrypted-game HLE from the `clicky` fork. It
-keeps the ARM interpreter, EAPP loader, OpenGLES emulation, live framebuffer
-path, DMA overlays, input plumbing, game probes, and the existing per-game
-research notes. The repository is deliberately separate so new experiments can
-be measured against a known baseline without rewriting the original checkout.
+`fliwheel` runs iPod click-wheel games on the desktop. It loads a game's
+executable, runs its ARM code, and stands in for the iPod's game runtime
+(OpenGLES, audio, files, the click wheel) with high-level emulation.
 
 ## Games
 
@@ -155,15 +150,6 @@ The `FLIWHEEL_*` namespace is canonical for runtime options and scripts. The
 runtime still accepts historical `CLICKY_*` aliases through one compatibility
 shim; current documentation and launchers use only the fliwheel names.
 
-## Reference work
-
-The sibling checkouts under `~/Developer` and their exact starting commits are
-listed in [`docs/FLIWHEEL_BASELINE.md`](docs/FLIWHEEL_BASELINE.md). The
-`siggifly/ipod-emulator` repository is the reference for the full 5.5G
-firmware/ARM/RetailOS path. The `ipod-games` and DRM repositories provide
-format, ABI, and authorization context; they are references, not vendored
-dependencies.
-
 ## Purchased (FairPlay) titles
 
 A bundle whose executable is still encrypted is decrypted in memory at load
@@ -184,3 +170,22 @@ For games synced to an iPod nano 3G you own, `scripts/encrypted/n3g_keys.py` wri
 the library lists them beside `Games_RO` bundles. The `user` and `key` values come
 from the executable's `.sinf`. A key is only
 used if the result begins with the eApp magic.
+
+## Credits
+
+fliwheel builds on these projects:
+
+- [clicky](https://github.com/daniel5151/clicky) by Daniel Prilik: the iPod
+  emulator fliwheel started from, by way of the
+  [`clickwheel-games` branch of its fork](https://github.com/xXJSONDeruloXx/clicky).
+- [armv4t_emu](https://github.com/daniel5151/armv4t_emu) by Sean Purcell and
+  Daniel Prilik: the ARM interpreter, vendored under `vendor/` (MIT).
+- [ipod-emulator](https://github.com/siggifly/ipod-emulator) and `ipod-games` by
+  siggifly: the full 5.5G firmware and RetailOS reference, and the `.ipg`, EAPP
+  and game ABI research.
+- [iPod Clickwheel Games Preservation Project](https://github.com/Olsro/ipodclickwheelgamespreservationproject)
+  by Olsro: the title and version matrix.
+- [wInd3x](https://github.com/freemyipod/wInd3x) (freemyipod),
+  [Rockbox](https://github.com/Rockbox/rockbox) and
+  [iPodLinux](https://github.com/iPodLinux/iPodLinux-SVN): hardware and
+  firmware research on real iPods.
