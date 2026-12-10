@@ -232,6 +232,51 @@ impl Eapp {
         self.retail_index().get(&leaf).cloned()
     }
 
+    /// A `\name` the bundle has no file for may live in one of its hash packs
+    /// (UNO's `font2.bin` holds `\fontMenuWestern.table` and five more): a
+    /// u32 count, then sorted (hash, offset) pairs, the hash being
+    /// `h = h * 31 + byte` over the whole name with `/` read as `\` (the
+    /// game's own lookup at UNO `0x18047100`). An entry runs to the next
+    /// offset.
+    fn retail_pack_entry(&mut self, name: &str) -> Option<(PathBuf, Vec<u8>)> {
+        if !name.starts_with('\\') && !name.starts_with('/') {
+            return None;
+        }
+        let hash = name
+            .bytes()
+            .map(|b| if b == b'/' { b'\\' } else { b })
+            .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+        let mut packs: Vec<PathBuf> = self
+            .retail_index()
+            .values()
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")))
+            .cloned()
+            .collect();
+        packs.sort();
+        for pack in packs {
+            let Ok(data) = fs::read(&pack) else { continue };
+            let u32_at = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            let Some(count) = u32_at(0) else { continue };
+            let count = count as usize;
+            if count == 0 || count > 4096 || 4 + count * 8 > data.len() {
+                continue;
+            }
+            let entries: Vec<(u32, usize)> =
+                (0..count).filter_map(|i| Some((u32_at(4 + i * 8)?, u32_at(8 + i * 8)? as usize))).collect();
+            let table_end = 4 + count * 8;
+            let sane = entries.windows(2).all(|w| w[0].0 < w[1].0)
+                && entries.iter().all(|&(_, o)| o >= table_end && o < data.len());
+            if !sane {
+                continue;
+            }
+            let Some(&(_, start)) = entries.iter().find(|(h, _)| *h == hash) else { continue };
+            let end = entries.iter().map(|&(_, o)| o).filter(|&o| o > start).min().unwrap_or(data.len());
+            info!(target: "EAPP_IMPORT", "retail open {:?} from pack {} at {:#x}+{:#x}", name, pack.display(), start, end - start);
+            return Some((pack, data[start..end].to_vec()));
+        }
+        None
+    }
+
     fn retail_save_path(&self, name: &str) -> PathBuf {
         let rel = name
             .replace('\\', "/")
@@ -406,6 +451,21 @@ impl Eapp {
                 }
             }
             None => 0,
+        };
+        let handle = if handle == 0 && !user {
+            match self.retail_pack_entry(&name) {
+                Some((path, bytes)) => self.retail_register(OpenFile {
+                    bytes,
+                    position: 0,
+                    path,
+                    name: name.clone(),
+                    user,
+                    written: false,
+                }),
+                None => 0,
+            }
+        } else {
+            handle
         };
         let obj = self.read_guest_u32(req.wrapping_add(self.rq(REQ_FILE_OBJECT))).unwrap_or(0);
         if handle == 0 {

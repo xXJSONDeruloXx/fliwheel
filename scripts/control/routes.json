@@ -10,6 +10,7 @@
   "13100": {"confirm": ["wheel -1 40"]},
   "15010": {"confirm": ["wheel -1 40"]},
   "21006": {"confirm": ["wheel -1 40"]},
+  "22012": {"confirm": ["wheel 1 18", "wait 20"]},
   "22010": {"confirm": ["wheel -1 40"]},
   "25000": {"confirm": ["wheel -1 40"]},
   "21000": {"confirm": ["wheel -1 40"], "rounds": 14},
