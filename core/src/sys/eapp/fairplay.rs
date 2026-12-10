@@ -14,8 +14,12 @@
 //!
 //! ```text
 //! account <user-hex> <key-index> <32 hex digits>
-//! content <executable file name> <32 hex digits>
+//! content <executable file name> <32 hex digits> [<32 hex digit IV>]
 //! ```
+//!
+//! A `content` line may carry its own IV: an iPod nano 3G decrypts an executable with an IV
+//! its firmware derives, not the `iviv` of the `.sinf` (`scripts/encrypted/n3g_keys.py`
+//! writes such lines). Without one the `iviv` is used.
 //!
 //! A key is accepted only if the decrypted executable starts with the eApp magic.
 
@@ -97,7 +101,7 @@ fn first_block_is_eapp(key: &[u8; 16], iv: &[u8; 16], exe: &[u8]) -> bool {
 #[derive(Default)]
 pub struct KeyStore {
     accounts: Vec<(u32, u32, [u8; 16])>,
-    contents: Vec<(String, [u8; 16])>,
+    contents: Vec<(String, [u8; 16], Option<[u8; 16]>)>,
 }
 
 fn parse_key(s: &str) -> Option<[u8; 16]> {
@@ -138,7 +142,12 @@ impl KeyStore {
                 }
                 ["content", name, key] => {
                     if let Some(k) = parse_key(key) {
-                        store.contents.push((name.to_ascii_lowercase(), k));
+                        store.contents.push((name.to_ascii_lowercase(), k, None));
+                    }
+                }
+                ["content", name, key, iv] => {
+                    if let (Some(k), Some(iv)) = (parse_key(key), parse_key(iv)) {
+                        store.contents.push((name.to_ascii_lowercase(), k, Some(iv)));
                     }
                 }
                 _ => {}
@@ -147,12 +156,13 @@ impl KeyStore {
         store
     }
 
-    /// The content key for `exe`, proven by the eApp magic.
-    pub fn content_key(&self, exe_name: &str, sinf: &Sinf, exe: &[u8]) -> Option<[u8; 16]> {
+    /// The content key and IV for `exe`, proven by the eApp magic.
+    pub fn content_key(&self, exe_name: &str, sinf: &Sinf, exe: &[u8]) -> Option<([u8; 16], [u8; 16])> {
         let name = exe_name.to_ascii_lowercase();
-        for (n, k) in &self.contents {
-            if *n == name && first_block_is_eapp(k, &sinf.iv, exe) {
-                return Some(*k);
+        for (n, k, iv) in &self.contents {
+            let iv = iv.unwrap_or(sinf.iv);
+            if *n == name && first_block_is_eapp(k, &iv, exe) {
+                return Some((*k, iv));
             }
         }
         let body = sinf.priv_.len() / 16 * 16;
@@ -165,7 +175,7 @@ impl KeyStore {
             for off in (0..=pv.len().saturating_sub(16)).step_by(4) {
                 let ck: [u8; 16] = pv[off..off + 16].try_into().unwrap();
                 if first_block_is_eapp(&ck, &sinf.iv, exe) {
-                    return Some(ck);
+                    return Some((ck, sinf.iv));
                 }
             }
         }
@@ -187,7 +197,7 @@ pub fn decrypt_executable(exe_path: &Path, exe: &[u8]) -> Result<Vec<u8>, String
     let store_path = KeyStore::default_path().ok_or("no key store location")?;
     let store = KeyStore::load(&store_path);
     let name = exe_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let key = store.content_key(name, &sinf, exe).ok_or_else(|| {
+    let (key, iv) = store.content_key(name, &sinf, exe).ok_or_else(|| {
         format!(
             "this title is FairPlay-protected (account {:08x}, key index {}) and {} has no key that decrypts it",
             sinf.user,
@@ -196,7 +206,7 @@ pub fn decrypt_executable(exe_path: &Path, exe: &[u8]) -> Result<Vec<u8>, String
         )
     })?;
     let mut out = exe.to_vec();
-    cbc_decrypt(&key, &sinf.iv, &mut out);
+    cbc_decrypt(&key, &iv, &mut out);
     Ok(out)
 }
 
@@ -234,12 +244,26 @@ mod tests {
         priv_.extend_from_slice(&[0; 8]);
         let sinf = Sinf { user: 0x0772a7b0, key_index: 4, iv, priv_ };
         let store = KeyStore { accounts: vec![(0x0772a7b0, 4, account)], contents: vec![] };
-        let ck = store.content_key("x.bin", &sinf, &exe).expect("content key");
-        assert_eq!(ck, content);
+        let (ck, civ) = store.content_key("x.bin", &sinf, &exe).expect("content key");
+        assert_eq!((ck, civ), (content, iv));
         let mut out = exe.clone();
         cbc_decrypt(&ck, &iv, &mut out);
         assert_eq!(out, plain);
         let wrong = KeyStore { accounts: vec![(0x0772a7b0, 4, [8u8; 16])], contents: vec![] };
         assert!(wrong.content_key("x.bin", &sinf, &exe).is_none());
+    }
+
+    #[test]
+    fn content_line_iv_overrides_the_sinf_iv() {
+        let content = [0x42u8; 16];
+        let iv = [9u8; 16];
+        let mut exe = b"eapp\x00\x10\x00\x10".to_vec();
+        exe.resize(32, 0xab);
+        cbc_encrypt(&content, &iv, &mut exe);
+        let sinf = Sinf { user: 1, key_index: 1, iv: [3u8; 16], priv_: vec![0; 440] };
+        let with_iv = KeyStore { accounts: vec![], contents: vec![("x.bin".into(), content, Some(iv))] };
+        assert_eq!(with_iv.content_key("X.bin", &sinf, &exe), Some((content, iv)));
+        let without = KeyStore { accounts: vec![], contents: vec![("x.bin".into(), content, None)] };
+        assert!(without.content_key("X.bin", &sinf, &exe).is_none());
     }
 }

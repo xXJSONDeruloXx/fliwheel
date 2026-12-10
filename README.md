@@ -121,8 +121,12 @@ elsewhere), one per line:
 
 ```text
 account <user-hex> <key-index> <32 hex digits>
-content <executable file name> <32 hex digits>
+content <executable file name> <32 hex digits> [<32 hex digit IV>]
 ```
+
+For games synced to an iPod nano 3G you own, `scripts/encrypted/n3g_keys.py` writes the
+`content` lines from the device's own firmware payload, FireWire GUID and `IC-Info.sidb`
+(see its header for the inputs).
 
 `eapp` also opens `.ipg` packages directly (unpacked once into the local cache), and
 the library lists them beside `Games_RO` bundles. The `user` and `key` values come
