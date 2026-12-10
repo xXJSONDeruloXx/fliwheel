@@ -16,10 +16,14 @@
 //! | --- | --- | --- |
 //! | 0 | open(mode, path, reading, request) | r3 |
 //! | 1 | close / generic operation | r0 |
-//! | 2 | perform: read, seek or skip by the op byte | r0 |
+//! | 2 | perform by the op byte: 3 read, 4 write, 5 seek | r0 |
 //! | 3 | open(mode, path, request) | r2 |
-//! | 4 | generic operation | r2 |
+//! | 4 | write a whole file by path (op 7), else generic operation | r2 |
+//! | 5 | does a path exist (op 8) | r2 |
 //! | 12/14/16 | store open / close / write (synchronous) | — |
+//!
+//! Open mode 1 is the writable user area (saves, settings), not a write:
+//! titles read their saves back through it.
 //!
 //! It is enabled per title with `FLIWHEEL_EAPP_ASYNC_MODEL=retail|legacy`; the
 //! default list is in [`Eapp::retail_async_default`].
@@ -44,9 +48,18 @@ const REQ_CALLBACK: u32 = 0x34;
 const REQ_CONTEXT: u32 = 0x38;
 const FILE_OBJECT_RESULT: u32 = 0x08;
 
-const OP_READ: u8 = 4;
+// Transfer op bytes at `+0x04`. Song Summoner's file layer picks op 3 for a
+// file it opened to read (that path alone checks the position against the
+// size, `0x1806efe0`) and op 4 otherwise (`0x1806f06c`); the shipped titles'
+// resource loads are all op 3, which therefore takes the default (read) path.
+const OP_WRITE: u8 = 4;
 const OP_SEEK: u8 = 5;
-const OPEN_MODE_WRITE: u32 = 1;
+/// `#4(volume, path, req)` with this op writes `[+0x14]`/`[+0x18]` as a whole
+/// file (Song Summoner's `/userdata` and `S*.bin` slots).
+const OP_WRITE_FILE: u8 = 7;
+/// Open mode 1 names the writable user area, not a write: 57 of the 63
+/// titles open their saves and settings with it to read them back.
+const OPEN_MODE_USER: u32 = 1;
 const STATUS_OK: u32 = 0;
 const STATUS_FAILED: u32 = !0;
 const MAX_TRANSFER: u32 = 1 << 24;
@@ -60,7 +73,8 @@ struct OpenFile {
     position: usize,
     path: PathBuf,
     name: String,
-    writing: bool,
+    /// Opened in the user area (open mode 1).
+    user: bool,
     written: bool,
 }
 
@@ -302,10 +316,15 @@ impl Eapp {
             return 0;
         }
         let Some(data) = self.read_guest_bytes(buffer, length as usize) else { return 0 };
+        let Some(name) = self.retail_file(handle).map(|f| f.name.clone()) else { return 0 };
+        // Writes land in the save area, never in the bundle: a file first
+        // read from the bundle (shipped defaults) is copied on write.
+        let save_path = self.retail_save_path(&name);
         let Some(file) = self.retail_file(handle) else { return 0 };
         if !file.written {
             file.written = true;
             file.bytes.truncate(file.position);
+            file.path = save_path;
         }
         let end = file.position + data.len();
         if end > file.bytes.len() {
@@ -329,22 +348,24 @@ impl Eapp {
     fn retail_open(&mut self, mode: u32, path_ptr: u32, req: u32) -> u32 {
         let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
         let save = is_save_name(&name);
-        let writing = mode & 0xff == OPEN_MODE_WRITE && !save;
-        let host = if save {
-            let p = self.retail_save_path(&name);
-            Some(p)
-        } else if writing {
-            Some(
-                self.retail_find(&name)
-                    .unwrap_or_else(|| self.retail_save_path(&name)),
-            )
+        let user = mode & 0xff == OPEN_MODE_USER || save;
+        // The user area holds what the game wrote earlier; until then a file
+        // the bundle ships (default settings, Hold'em's `data.txt`) is read
+        // from the bundle, and anything else opens empty.
+        let host = if user {
+            let saved = self.retail_save_path(&name);
+            if saved.is_file() {
+                Some(saved)
+            } else {
+                Some(self.retail_find(&name).unwrap_or(saved))
+            }
         } else {
             self.retail_find(&name)
         };
         let handle = match host {
             Some(path) => {
                 let bytes = fs::read(&path).unwrap_or_default();
-                if !save && !writing && !path.is_file() {
+                if !user && !path.is_file() {
                     0
                 } else {
                     self.note_audio_asset_path(&path);
@@ -353,7 +374,7 @@ impl Eapp {
                         position: 0,
                         path,
                         name: name.clone(),
-                        writing,
+                        user,
                         written: false,
                     })
                 }
@@ -382,25 +403,21 @@ impl Eapp {
         self.write_guest_u32(req.wrapping_add(REQ_HANDLE), handle);
         let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
         let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
-        if writing && buffer != 0 && length != 0 {
-            self.retail_write_from_guest(handle, buffer, length);
-        }
         let has_destination = buffer != 0 && length != 0;
-        let mut result = 0;
-        if !writing && has_destination {
-            // An open carrying a destination buffer is the load; rewind so
-            // a title that opens this way and then reads still sees it all.
-            result = self.retail_read_into_guest(handle, buffer, length);
+        let result = if has_destination {
+            // An open carrying a destination buffer is the load, in either
+            // area (writing it out instead put the game's unfilled buffer on
+            // disk); rewind so a title that opens this way and then reads
+            // still sees it all.
+            let loaded = self.retail_read_into_guest(handle, buffer, length);
             if let Some(file) = self.retail_file(handle) {
                 file.position = 0;
             }
-            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
-        } else if has_destination {
-            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), 0);
+            loaded
         } else {
-            result = self.retail_file(handle).map_or(0, |f| f.bytes.len() as u32);
-            self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
-        }
+            self.retail_file(handle).map_or(0, |f| f.bytes.len() as u32)
+        };
+        self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), result);
         if self.retail_completion_delivery() == CompletionDelivery::Call {
             // Without the game's own completion trampoline, stand in for the
             // copy it would make into the file object.
@@ -424,6 +441,70 @@ impl Eapp {
         handle
     }
 
+    /// `#5(area, path, req)`, op 8: does the file exist. Song Summoner
+    /// (`0x1806e70c`) and Crystal Defenders ask it of `/userdata`, Bubble
+    /// Bash and Tiger Woods of their saves, and hand only the status `+0x20`
+    /// (and the game's own request id `+0x30`) to the caller. Until this
+    /// completes the Square Enix titles stay on "Updating Settings..." or a
+    /// blank screen.
+    fn retail_path_exists(&mut self, area: u32, path_ptr: u32, req: u32) -> u32 {
+        let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
+        let exists = self.retail_save_path(&name).is_file() || self.retail_find(&name).is_some();
+        info!(
+            target: "EAPP_IMPORT",
+            "retail exists {:?} area={} req={:#010x} -> {}",
+            name,
+            area & 0xff,
+            req,
+            exists
+        );
+        self.write_guest_u32(
+            req.wrapping_add(REQ_STATUS),
+            if exists { STATUS_OK } else { STATUS_FAILED },
+        );
+        self.retail_queue_completion(req);
+        1
+    }
+
+    /// `#4(area, path, req)`. With op 7 it writes the request's buffer as the
+    /// whole file (Song Summoner's user list `/userdata` and its `S*.bin`
+    /// save slots); any other op is the generic operation.
+    fn retail_path_write(&mut self, area: u32, path_ptr: u32, req: u32) -> u32 {
+        let op = self.read_guest_u8(req.wrapping_add(REQ_OPERATION)).unwrap_or(0);
+        let name = self.try_read_c_string(path_ptr, 256).unwrap_or_default();
+        if op != OP_WRITE_FILE || name.is_empty() {
+            return self.retail_operation(req);
+        }
+        let buffer = self.read_guest_u32(req.wrapping_add(REQ_BUFFER)).unwrap_or(0);
+        let length = self.read_guest_u32(req.wrapping_add(REQ_LENGTH)).unwrap_or(0);
+        let data = if length < MAX_TRANSFER {
+            self.read_guest_bytes(buffer, length as usize)
+        } else {
+            None
+        };
+        let path = self.retail_save_path(&name);
+        let written = data.is_some_and(|data| {
+            path.parent().map_or(true, |p| fs::create_dir_all(p).is_ok()) && fs::write(&path, &data).is_ok()
+        });
+        info!(
+            target: "EAPP_IMPORT",
+            "retail write file {:?} area={} req={:#010x} len={} -> {} ok={}",
+            name,
+            area & 0xff,
+            req,
+            length,
+            path.display(),
+            written
+        );
+        self.write_guest_u32(req.wrapping_add(REQ_SIZE_RESULT), if written { length } else { 0 });
+        self.write_guest_u32(
+            req.wrapping_add(REQ_STATUS),
+            if written { STATUS_OK } else { STATUS_FAILED },
+        );
+        self.retail_queue_completion(req);
+        1
+    }
+
     fn retail_operation(&mut self, req: u32) -> u32 {
         self.write_guest_u32(req.wrapping_add(REQ_STATUS), STATUS_OK);
         self.retail_queue_completion(req);
@@ -444,7 +525,6 @@ impl Eapp {
         } else {
             self.retail_io.handle_by_object.get(&obj).copied().unwrap_or(0)
         };
-        let to_file = self.retail_file(handle).is_some_and(|f| f.writing);
         let got = if handle == 0 {
             0
         } else if op == OP_SEEK {
@@ -467,15 +547,10 @@ impl Eapp {
                 req, handle, offset, whence, at
             );
             0
-        } else if to_file {
+        } else if op == OP_WRITE {
+            // The direction is the op's, never the open mode's: a save
+            // opened in the user area is read back with op 3 like any file.
             let n = self.retail_write_from_guest(handle, buffer, length);
-            if op == OP_READ || self.retail_completion_delivery() == CompletionDelivery::Call {
-                let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
-                self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
-            }
-            n
-        } else if op == OP_READ {
-            let n = self.retail_read_into_guest(handle, buffer, length);
             let at = self.retail_file(handle).map_or(0, |f| f.position as u32);
             self.write_guest_u32(req.wrapping_add(REQ_POSITION_RESULT), at);
             n
@@ -582,8 +657,9 @@ impl Eapp {
             0 => self.retail_open(args[0], args[1], args[3]),
             3 => self.retail_open(args[0], args[1], args[2]),
             1 => self.retail_operation(args[0]),
-            4 => self.retail_operation(args[2]),
+            4 => self.retail_path_write(args[0], args[1], args[2]),
             2 => self.retail_perform(args[0]),
+            5 => self.retail_path_exists(args[0], args[1], args[2]),
             12 => self.retail_store_open(args[1], args[2]),
             14 => self.retail_store_close(args[0]),
             16 => self.retail_store_write(args[0], args[1], args[2]),
@@ -591,16 +667,35 @@ impl Eapp {
         };
         if super::env_os("FLIWHEEL_IO_TRACE").is_some() {
             let lr = self.cpu.reg_get(self.cpu.mode(), 14);
+            let mut path = self.try_read_c_string(args[1], 128).unwrap_or_default();
+            let req = match ordinal {
+                4 | 5 => args[2],
+                2 => args[0],
+                _ => 0,
+            };
+            if ordinal == 2 {
+                let handle = self.read_guest_u32(req.wrapping_add(REQ_HANDLE)).unwrap_or(0);
+                if let Some(f) = self.retail_file(handle) {
+                    path = format!("{} user={}", f.name, f.user);
+                }
+            }
+            let fields = if req != 0 {
+                self.read_guest_bytes(req, 0x3c).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             info!(
                 target: "EAPP_IMPORT",
-                "IO AsyncFileIO:{} r0={:#x} r1={:#x} r2={:#x} r3={:#x} lr={:#010x} frame={} -> {:#x}",
+                "IO AsyncFileIO:{} r0={:#x} r1={:#x} {:?} r2={:#x} r3={:#x} lr={:#010x} frame={} req={:02x?} -> {:#x}",
                 ordinal,
                 args[0],
                 args[1],
+                path,
                 args[2],
                 args[3],
                 lr,
                 self.frame_counter,
+                fields,
                 ret
             );
         }
