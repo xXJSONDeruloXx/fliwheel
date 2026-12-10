@@ -159,7 +159,9 @@ impl Eapp {
                     return Some(0);
                 }
                 let name = self.try_read_c_string(args[0], 64).unwrap_or_default();
-                let id = self.nano_users.next_id;
+                // Ids start at 1: games treat id 0 as "no user" (Spore Origins'
+                // find-by-id at 0x18040874 returns -1 for it).
+                let id = self.nano_users.next_id.max(1);
                 self.nano_users.next_id = id.wrapping_add(1);
                 let addr = self.nano_user_object(id, &name);
                 log::info!(target: "EAPP_IMPORT", "nano Users: created {:?} id {}", name, id);
