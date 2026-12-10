@@ -31,3 +31,5 @@ docs/game_tests/*_decrypted_games.md
 *.ipg
 *.ipsw
 /target-dev
+/target-old
+/shots/
