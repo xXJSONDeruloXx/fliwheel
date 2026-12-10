@@ -18,46 +18,9 @@
 //!
 //! `OpenGLES` on the nano is Vincent, the software OpenGL ES 1.1 Common
 //! profile renderer (Hans-Martin Will), behind wrappers that fetch the GL
-//! context and forward the arguments. Its export order follows the Khronos
-//! `GLES/gl.h` lite block with each float variant before its fixed twin;
-//! `glColor4ub` is absent and 26 extension entries are interleaved.
+//! context and forward the arguments; `nano_gl.rs` models it.
 
 use super::Eapp;
-
-/// Nano `OpenGLES` ordinal -> GL ES 1.1 function, from the header order
-/// aligned against each wrapper's argument count. Inside runs of equal arity
-/// the order is provisional until a title's arguments confirm it.
-pub(super) const NANO_GL_NAMES: [&str; 170] = [
-    "glActiveTexture", "glAlphaFunc", "glAlphaFuncx", "glBindBuffer", "glBindTexture", "glBlendFunc",
-    "glBufferData", "glBufferSubData", "glClear", "glClearColor", "glClearColorx", "glClearDepthf",
-    "glClearDepthx", "glClearStencil", "glClientActiveTexture", "glClipPlanef", "glClipPlanex", "glColor4f",
-    "glColor4x", "glColorMask", "glColorPointer", "glCompressedTexImage2D", "glCompressedTexSubImage2D", "glCopyTexImage2D",
-    "glCopyTexSubImage2D", "glCullFace", "glDeleteBuffers", "glDeleteTextures", "glDepthFunc", "glDepthMask",
-    "glDepthRangef", "glDepthRangex", "glDisable", "glDisableClientState", "glDrawArrays", "glDrawElements",
-    "glEnable", "glEnableClientState", "glFinish", "glFlush", "glFogf", "glFogx",
-    "glFogfv", "glFogxv", "glFrontFace", "glFrustumf", "glFrustumx", "glGetBooleanv",
-    "glGetBufferParameteriv", "glGetClipPlanef", "glGetClipPlanex", "glGenBuffers", "glGenTextures", "glGetError",
-    "glGetFloatv", "glGetFixedv", "glGetIntegerv", "glGetLightfv", "glGetLightxv", "glGetMaterialfv",
-    "glGetMaterialxv", "glGetPointerv", "glGetString", "glGetTexEnviv", "glGetTexEnvfv", "glGetTexEnvxv",
-    "glGetTexParameteriv", "glGetTexParameterfv", "glGetTexParameterxv", "glHint", "glIsBuffer", "glIsEnabled",
-    "glIsTexture", "glLightModelf", "glLightModelx", "glLightModelfv", "glLightModelxv", "glLightf",
-    "glLightx", "glLightfv", "glLightxv", "glLineWidth", "glLineWidthx", "glLoadIdentity",
-    "glLoadMatrixf", "glLoadMatrixx", "glLogicOp", "glMaterialf", "glMaterialx", "glMaterialfv",
-    "glMaterialxv", "glMatrixMode", "glMultMatrixf", "glMultMatrixx", "glMultiTexCoord4f", "glMultiTexCoord4x",
-    "glNormal3f", "glNormal3x", "glNormalPointer", "glOrthof", "glOrthox", "glPixelStorei",
-    "glPointParameterf", "glPointParameterx", "glPointParameterfv", "glPointParameterxv", "glPointSize", "glPointSizex",
-    "glPolygonOffset", "glPolygonOffsetx", "glPopMatrix", "glPushMatrix", "glReadPixels", "glRotatef",
-    "glRotatex", "glSampleCoverage", "glSampleCoveragex", "glScalef", "glScalex", "glScissor",
-    "glShadeModel", "glStencilFunc", "glStencilMask", "glStencilOp", "glTexCoordPointer", "ext125",
-    "ext126", "glTexEnvi", "glTexEnvf", "glTexEnvx", "glTexEnviv", "glTexEnvfv",
-    "glTexEnvxv", "glTexImage2D", "glTexParameteri", "glTexParameterf", "ext136", "ext137",
-    "ext138", "glTexParameterx", "glTexParameteriv", "glTexParameterfv", "ext142", "ext143",
-    "ext144", "glTexParameterxv", "ext146", "ext147", "ext148", "ext149",
-    "glTexSubImage2D", "glTranslatef", "ext152", "glTranslatex", "ext154", "glVertexPointer",
-    "ext156", "glViewport", "glPointSizePointerOES", "ext159", "ext160", "ext161",
-    "ext162", "ext163", "ext164", "ext165", "ext166", "ext167",
-    "ext168", "ext169",
-];
 
 const NANO_FB_BYTES: u32 = 320 * 240 * 2;
 
@@ -98,8 +61,6 @@ impl NanoUsers {
         let _ = std::fs::write(path, text);
     }
 }
-const NANO_EGL_DISPLAY: u32 = 1;
-const NANO_EGL_SURFACE: u32 = 1;
 
 impl Eapp {
     /// Before every nano frame: the screen buffer the game draws into.
@@ -122,9 +83,11 @@ impl Eapp {
         }
     }
 
-    /// End of a nano frame (`eglSwapBuffers`): show the buffer drawn into.
-    fn nano_present(&mut self) {
+    /// End of a nano frame (`eglSwapBuffers`): show the GL window surface if
+    /// the frame drew with GL, else the buffer the game drew into itself.
+    pub(super) fn nano_present(&mut self) {
         self.nano_frames_presented += 1;
+        self.nano_gl.drew = false;
         let fb = self.nano_fb[self.nano_fb_index];
         if fb == 0 {
             return;
@@ -295,13 +258,7 @@ impl Eapp {
         // (`0x18006ec8`): #163(), then #165(#140(EGL_DEFAULT_DISPLAY),
         // #160(EGL_DRAW)) -- eglGetDisplay, eglGetCurrentSurface,
         // eglSwapBuffers.
-        let name = match ordinal {
-            140 => "eglGetDisplay",
-            160 => "eglGetCurrentSurface",
-            163 => "eglWaitGL",
-            165 => "eglSwapBuffers",
-            o => NANO_GL_NAMES.get(o as usize).copied().unwrap_or("?"),
-        };
+        let name = super::nano_gl::nano_gl_name(ordinal);
         if super::env_os("FLIWHEEL_NANO_GL_TRACE").is_some() {
             log::info!(
                 target: "EAPP_GL",
@@ -309,26 +266,6 @@ impl Eapp {
                 ordinal, name, args[0], args[1], args[2], args[3]
             );
         }
-        match name {
-            "glGenTextures" | "glGenBuffers" => {
-                let (n, out) = (args[0], args[1]);
-                for i in 0..n.min(256) {
-                    self.nano_next_name += 1;
-                    if out != 0 {
-                        self.write_guest_u32(out.wrapping_add(i * 4), self.nano_next_name);
-                    }
-                }
-                Some(0)
-            }
-            "glGetError" => Some(0),
-            "eglGetDisplay" => Some(NANO_EGL_DISPLAY),
-            "eglGetCurrentSurface" => Some(NANO_EGL_SURFACE),
-            "eglWaitGL" => Some(1),
-            "eglSwapBuffers" => {
-                self.nano_present();
-                Some(1)
-            }
-            _ => None,
-        }
+        self.nano_gl_call(ordinal, args)
     }
 }

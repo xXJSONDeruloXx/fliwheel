@@ -21,6 +21,7 @@ mod live_gl;
 mod rasterizer;
 mod music;
 mod nano;
+mod nano_gl;
 mod retail_gl;
 mod retail_io;
 mod usse;
@@ -692,6 +693,7 @@ pub struct Eapp {
     nano_fb: [u32; 2],
     nano_fb_index: usize,
     nano_users: nano::NanoUsers,
+    nano_gl: nano_gl::NanoGl,
     recent_pcs: VecDeque<u32>,
     input_state: Arc<Mutex<EappInputState>>,
     /// Previous logical InputEvents event-id mask. The firmware event-list API
@@ -1200,6 +1202,7 @@ impl Eapp {
             nano_fb: [0; 2],
             nano_fb_index: 0,
             nano_users: nano::NanoUsers::default(),
+            nano_gl: nano_gl::NanoGl::default(),
             recent_pcs: VecDeque::with_capacity(RECENT_PC_LIMIT),
             input_state,
             input_event_prev_mask: 0,
