@@ -753,6 +753,8 @@ pub struct Eapp {
     step_counter: u64,
     hang_watch: (u64, u64),
     hang_limit: u64,
+    /// Virtual-clock busy-wait detection: (frame, polls this frame, step of the last poll).
+    clock_spin: (u64, u32, u64),
     /// Per-instruction diagnostics, read from the environment once:
     /// (FLIWHEEL_PC_HIST, EAPP_STRING_TRACE).
     pc_hooks: (bool, bool),
@@ -1237,6 +1239,7 @@ impl Eapp {
             step_counter: 0,
             hang_watch: (0, 0),
             hang_limit: fliwheel_var_os("EAPP_HANG_STEPS").and_then(|v| v.to_string_lossy().parse().ok()).unwrap_or(200_000_000),
+            clock_spin: (u64::MAX, 0, 0),
             pc_hooks: (std::env::var_os("FLIWHEEL_PC_HIST").is_some(), string_trace_enabled()),
             pending_guest_calls: VecDeque::new(),
             guest_callback_batch_remaining: 0,
@@ -10800,7 +10803,25 @@ impl Eapp {
             // the same thing however fast or slow the host runs. Strictly monotonic within a
             // frame because titles divide by the delta between two polls.
             let base = self.frame_counter.saturating_mul(33_333);
-            let next = base.max(self.virtual_clock_last + 1);
+            // A title that spins on the clock inside one frame (Wonder Blocks'
+            // 47 ms frame limiter at 0x18031bd4) is waiting for time the CPU
+            // spends: once a frame has polled many times, each poll also
+            // advances by the instructions run since the last (80 per µs,
+            // the 80 MHz CPU). Ordinary frames poll a few times and keep
+            // pure frame time.
+            let (poll_frame, polls, poll_step) = self.clock_spin;
+            let spin_us = if poll_frame == self.frame_counter {
+                if polls >= 32 {
+                    self.step_counter.saturating_sub(poll_step) / 80
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let polls = if poll_frame == self.frame_counter { polls + 1 } else { 1 };
+            self.clock_spin = (self.frame_counter, polls, self.step_counter);
+            let next = base.max(self.virtual_clock_last + 1 + spin_us);
             self.virtual_clock_last = next;
             next
         } else {
