@@ -365,6 +365,7 @@ async function loadGames() {
     document.body.classList.add("app");
     try { Object.assign(settings, await (await fetch("/api/settings")).json()); } catch (e) {}
     applyHousing(); applyPrefs();
+    if (NATIVE) document.querySelector("#p-resume small").textContent = "Start";
     const i = games.findIndex((g) => g.id === QS.get("id"));
     if (i < 0) { location.href = "/"; return; }
     sel = i; if (QS.get("p")) plat[games[i].id] = +QS.get("p");

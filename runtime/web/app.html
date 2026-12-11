@@ -105,6 +105,7 @@ textarea { min-height: 90px; font-family: ui-monospace, Consolas, monospace; fon
   .det .close { display: block !important; }
   .games { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
 }
+body.android .desk { display: none; }
 .det .close { display: none; float: right; background: none; border: 0; font-size: 22px; color: var(--mute); min-width: 44px; min-height: 44px; }
 </style>
 </head>
@@ -152,7 +153,7 @@ textarea { min-height: 90px; font-family: ui-monospace, Consolas, monospace; fon
   <section class="view" id="v-controls">
     <h1>Controls</h1>
     <p class="mute">Every input becomes the wheel's five buttons, a turn, or a finger resting on it. Games that read the finger's position (LOST, Bejeweled, Tetris 1.0) start in Touch mode.</p>
-    <div class="card">
+    <div class="card desk">
       <h2 style="margin-top:0">Keyboard</h2>
       <p class="mute">Select a binding, then press the key to add. Backspace on a selected binding clears it.</p>
       <div class="binds" id="binds"></div>
@@ -476,7 +477,7 @@ async function drawWiz() {
   } else if (wizStep === 4) {
     const pads = allPads();
     b.innerHTML = `${steps}<h1>Controls and look</h1>
-      <div class="row"><span class="grow">Keyboard</span><span class="mute">Enter select · Backspace menu · arrows · Q/E turn · Esc pause</span></div>
+      ${info.os === "android" ? "" : `<div class="row"><span class="grow">Keyboard</span><span class="mute">Enter select · Backspace menu · arrows · Q/E turn · Esc pause</span></div>`}
       <div class="row"><span class="grow">Mouse or touch</span><span class="mute">drag around the on-screen wheel, tap its buttons</span></div>
       <div class="row"><span class="grow">Controller</span>${pads.length ? `<span class="ok">${esc(pads[0].id.split("(")[0])}</span>` : '<span class="mute">press a button on it to check</span>'}</div>
       <div class="lab">Housing</div>
@@ -562,6 +563,8 @@ async function refresh() { info = await api("/api/info"); await loadGames(); }
   await loadSettings();
   await refresh();
   $("ver").textContent = "Version " + info.version;
+  // Android has no keyboard to bind: the on-screen wheel and the controller cover it.
+  document.body.classList.toggle("android", info.os === "android");
   if (!settings.setup_done) openWiz();
 })();
 }
