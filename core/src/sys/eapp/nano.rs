@@ -249,6 +249,22 @@ impl Eapp {
             ("Audio", 14) => self.handle_audio_import(40, pc, lr, args),
             ("Audio", 15) => self.handle_audio_import(41, pc, lr, args),
             ("Audio", 24) => self.handle_audio_import(59, pc, lr, args),
+            // Matched call for call against the 5G builds of the same games
+            // (Song Summoner: 5G `45 stop, 40 add, 43 play(0), 48 repeat(1)`
+            // is nano `19, 14, 18(-1), 1(1)`; Chess polls 5G #56 where the
+            // nano build polls #28).
+            ("Audio", 18) => {
+                // -1 plays the entry just added.
+                let idx = if args[0] == u32::MAX {
+                    self.now_playing.len().saturating_sub(1) as u32
+                } else {
+                    args[0]
+                };
+                self.handle_audio_import(43, pc, lr, [idx, args[1], args[2], args[3]])
+            }
+            ("Audio", 19) => self.handle_audio_import(45, pc, lr, args),
+            ("Audio", 1) => self.handle_audio_import(48, pc, lr, args),
+            ("Audio", 28) => self.handle_audio_import(47, pc, lr, args),
             ("OpenGLES", o) => return self.handle_nano_gl(o, args),
             ("Users", o) => return self.handle_nano_users(o, args),
             _ => return None,
