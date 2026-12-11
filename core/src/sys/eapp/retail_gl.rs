@@ -68,8 +68,14 @@ struct VertexArray {
     ty: u32,
     size: usize,
     stride: usize,
+    /// A guest address, or an offset into `buffer` when that is non-zero.
     ptr: u32,
+    /// The array buffer bound when the pointer was set (0 = client memory).
+    buffer: u32,
 }
+
+const GL_ARRAY_BUFFER: u32 = 0x8892;
+const GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MatrixOp {
@@ -90,6 +96,11 @@ pub(super) struct RetailGl {
     next_texture_name: u32,
     arrays: [Option<VertexArray>; 8],
     attr_enabled: [bool; 8],
+    /// Buffer objects by name (Spore keeps its sprite quads in them).
+    buffers: HashMap<u32, Vec<u8>>,
+    next_buffer_name: u32,
+    bound_array_buffer: u32,
+    bound_element_buffer: u32,
     mvp: Option<[f32; 16]>,
     /// The game already works in top-left screen coordinates.
     pub proj_flips_y: bool,
@@ -121,6 +132,10 @@ impl RetailGl {
             next_texture_name: 0,
             arrays: [None; 8],
             attr_enabled: [false; 8],
+            buffers: HashMap::new(),
+            next_buffer_name: 0,
+            bound_array_buffer: 0,
+            bound_element_buffer: 0,
             mvp: None,
             proj_flips_y: false,
             modulate: [1.0; 4],
@@ -153,6 +168,18 @@ impl RetailGl {
         regs: [u32; 4],
         sp: u32,
     ) -> Option<u32> {
+        if self.trace && !matches!(ordinal, 37 | 38) {
+            eprintln!(
+                "GLCALL {} {:#x} {:#x} {:#x} {:#x} sp0={:#x} sp1={:#x}",
+                ordinal,
+                regs[0],
+                regs[1],
+                regs[2],
+                regs[3],
+                mem.read32(sp),
+                mem.read32(sp.wrapping_add(4))
+            );
+        }
         let ret = match ordinal {
             0 => {
                 let unit = regs[0].wrapping_sub(0x84C0);
@@ -162,6 +189,44 @@ impl RetailGl {
                     self.active_texture_unit = unit;
                     0
                 }
+            }
+            // glBindBuffer(target, buffer).
+            3 => {
+                match regs[0] {
+                    GL_ARRAY_BUFFER => self.bound_array_buffer = regs[1],
+                    GL_ELEMENT_ARRAY_BUFFER => self.bound_element_buffer = regs[1],
+                    _ => {}
+                }
+                0
+            }
+            // glBufferData(target, size, data, usage) and
+            // glBufferSubData(target, offset, size, data).
+            10 | 11 => {
+                let name = match regs[0] {
+                    GL_ARRAY_BUFFER => self.bound_array_buffer,
+                    GL_ELEMENT_ARRAY_BUFFER => self.bound_element_buffer,
+                    _ => 0,
+                };
+                let (offset, size, data) = if ordinal == 10 {
+                    (0, regs[1] as usize, regs[2])
+                } else {
+                    (regs[1] as usize, regs[2] as usize, regs[3])
+                };
+                if name != 0 && size <= 16 << 20 {
+                    let buf = self.buffers.entry(name).or_default();
+                    if ordinal == 10 {
+                        buf.clear();
+                    }
+                    if buf.len() < offset + size {
+                        buf.resize(offset + size, 0);
+                    }
+                    if data != 0 {
+                        for i in 0..size {
+                            buf[offset + i] = mem.read8(data.wrapping_add(i as u32));
+                        }
+                    }
+                }
+                0
             }
             4 => {
                 let tex = regs[1];
@@ -257,6 +322,17 @@ impl RetailGl {
                 }
                 0
             }
+            // glGenBuffers(n, out).
+            44 => {
+                let (n, out) = (regs[0], regs[1]);
+                for i in 0..n.min(256) {
+                    self.next_buffer_name += 1;
+                    if out != 0 {
+                        mem.write32(out + i * 4, self.next_buffer_name);
+                    }
+                }
+                0
+            }
             53 => 0,
             84 => {
                 if matches!(regs[1], 1 | 2 | 4 | 8) {
@@ -329,6 +405,7 @@ impl RetailGl {
                         ty: regs[2],
                         stride: mem.read32(sp) as usize,
                         ptr: mem.read32(sp.wrapping_add(4)),
+                        buffer: self.bound_array_buffer,
                     });
                 }
                 0
@@ -422,7 +499,12 @@ impl RetailGl {
                 self.matrix_op(mem, op, regs, sp);
                 0
             }
-            _ => return None,
+            _ => {
+                if self.trace {
+                    eprintln!("GLUNH {} {:#x} {:#x} {:#x} {:#x}", ordinal, regs[0], regs[1], regs[2], regs[3]);
+                }
+                return None;
+            }
         };
         Some(ret)
     }
@@ -870,6 +952,19 @@ impl RetailGl {
             a.stride
         };
         let addr = a.ptr + vertex * stride as u32 + (comp * width) as u32;
+        if a.buffer != 0 {
+            let Some(buf) = self.buffers.get(&a.buffer) else { return 0.0 };
+            let at = addr as usize;
+            let Some(b) = buf.get(at..at + width) else { return 0.0 };
+            return match a.ty {
+                GL_BYTE => b[0] as i8 as f32,
+                GL_UNSIGNED_BYTE => b[0] as f32,
+                GL_SHORT => i16::from_le_bytes([b[0], b[1]]) as f32,
+                GL_UNSIGNED_SHORT => u16::from_le_bytes([b[0], b[1]]) as f32,
+                GL_FLOAT => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 65536.0,
+            };
+        }
         match a.ty {
             GL_BYTE => mem.read8(addr) as i8 as f32,
             GL_UNSIGNED_BYTE => mem.read8(addr) as f32,
@@ -926,11 +1021,36 @@ impl RetailGl {
         ty: u32,
         ptr: u32,
     ) {
+        const GL_UNSIGNED_BYTE: u32 = 0x1401;
+        const GL_UNSIGNED_INT: u32 = 0x1405;
+        if self.bound_element_buffer != 0 {
+            // Indices come from the bound element buffer; `ptr` is an offset.
+            if !(3..=65536).contains(&count) {
+                return;
+            }
+            let Some(buf) = self.buffers.get(&self.bound_element_buffer) else { return };
+            let width = match ty {
+                GL_UNSIGNED_BYTE => 1,
+                GL_UNSIGNED_INT => 4,
+                _ => 2,
+            };
+            let idx: Vec<u32> = (0..count as usize)
+                .map_while(|i| {
+                    let at = ptr as usize + i * width;
+                    let b = buf.get(at..at + width)?;
+                    Some(match width {
+                        1 => b[0] as u32,
+                        4 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                        _ => u16::from_le_bytes([b[0], b[1]]) as u32,
+                    })
+                })
+                .collect();
+            self.draw_indexed(mem, mode, &idx);
+            return;
+        }
         if !(3..=65536).contains(&count) || ptr == 0 {
             return;
         }
-        const GL_UNSIGNED_BYTE: u32 = 0x1401;
-        const GL_UNSIGNED_INT: u32 = 0x1405;
         let idx: Vec<u32> = (0..count)
             .map(|i| match ty {
                 GL_UNSIGNED_BYTE => mem.read8(ptr + i) as u32,
@@ -951,7 +1071,13 @@ impl RetailGl {
         // The texture-only pipelines read no colour attribute: Peggle leaves
         // a dark-blue colour array enabled from its background gradient, and
         // honouring it tinted every sprite drawn after.
-        let has_colour = self.has_attr(2) && !matches!(self.pipeline, 8 | 13 | 14 | 16 | 17 | 18 | 21 | 39);
+        // Pipeline 10 (texture times the colour register) is one of them:
+        // Spore leaves a colour array with zero alpha enabled, and honouring
+        // it hid its green "Tutorial" banner. So is 25: Lode Runner draws its
+        // levels with it while the battery icon's fill colour array is still
+        // enabled, which tinted every level red (battery empty) or green.
+        let has_colour = self.has_attr(2)
+            && !matches!(self.pipeline, 8 | 10 | 13 | 14 | 16 | 17 | 18 | 21 | 25 | 39);
         // A four-component colour array carries alpha (iQuiz fades its
         // "Time's Up!" label in and out this way).
         let colour_alpha = matches!(self.arrays[2], Some(a) if a.size >= 4);
@@ -1056,6 +1182,10 @@ impl RetailGl {
                 .textures
                 .get(&self.bound_texture_u0)
                 .map(|t| (t.w, t.h, t.alpha_only));
+            eprintln!(
+                "GLTRACEA a0={:?} a1={:?} a2={:?} en={:?} mvp={:?}",
+                self.arrays[0], self.arrays[1], self.arrays[2], self.attr_enabled, self.mvp
+            );
             eprintln!(
                 "GLTRACE f={} d={} mode={} n={} box=({:.0},{:.0})-({:.0},{:.0}) tex={}:{:?} attr1col={} col2={} rgb0={:?} a0={:.2} reg={:?} pipe={} uv0=({:.1},{:.1}) u0={} u1={} known={:?}",
                 self.frames_presented,
