@@ -265,6 +265,32 @@ impl Eapp {
             ("Audio", 19) => self.handle_audio_import(45, pc, lr, args),
             ("Audio", 1) => self.handle_audio_import(48, pc, lr, args),
             ("Audio", 28) => self.handle_audio_import(47, pc, lr, args),
+            // Read from Wonder Blocks' player wrappers (`0x18006f10`..
+            // `0x180071d4`, the stub table is in ordinal order): #29 counts
+            // the now-playing list around each #14 add and calls the add
+            // failed when the count does not grow, which leaves every song
+            // unplayable and the next-song search spinning forever.
+            ("Audio", 29) => self.now_playing.len() as u32,
+            // #33: 0 stopped, 1 playing, 2 paused.
+            ("Audio", 33) => self.handle_audio_import(47, pc, lr, args),
+            // #20(0): pause when playing, resume when paused.
+            ("Audio", 20) => self.handle_audio_import(46, pc, lr, args),
+            // #42 / #41: is repeat all / repeat one on (#1 sets it).
+            ("Audio", 42) => u32::from(self.player_repeat == 2),
+            ("Audio", 41) => u32::from(self.player_repeat == 1),
+            // #40 reads shuffle, #3 sets it; the player never shuffles.
+            ("Audio", 40) | ("Audio", 3) => 0,
+            // #31: milliseconds into the playing song.
+            ("Audio", 31) => {
+                if self.player_state == 0 {
+                    0
+                } else {
+                    let at = self.player_paused_at.unwrap_or(self.frame_counter);
+                    (at.saturating_sub(self.player_started_frame) * 1000 / 30) as u32
+                }
+            }
+            // #16 follows a stop, #17(0) runs once at start: no state here.
+            ("Audio", 16) | ("Audio", 17) => 0,
             ("OpenGLES", o) => return self.handle_nano_gl(o, args),
             ("Users", o) => return self.handle_nano_users(o, args),
             _ => return None,
