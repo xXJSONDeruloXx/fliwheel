@@ -96,6 +96,24 @@ FLIWHEEL_GL_PRESENT_VFLIP=1 \
 ./target/release/eapp /path/to/Games_RO/66666 --headless
 ```
 
+## Play on a phone (local network)
+
+`fliwheel-web` serves the library to any browser on the same Wi-Fi. The PC runs
+the games; the phone gets an iPod classic with the game list on its screen, a
+click wheel (drag to scroll, tap MENU / ⏮ / ⏭ / ⏯, hold for long presses) and
+the game's music and effects.
+
+```sh
+cargo run --release -p fliwheel-desktop --bin fliwheel-web -- --library "<folder of game bundles>"
+```
+
+It prints the address to open (e.g. `http://192.168.0.109:8080/`). Pick a game
+with the wheel or by tapping it, choose 5G or nano under the artwork, and press
+the centre button. **◀ Games** returns to the list; **◐** switches between the
+white and black iPod. In Safari, Share → Add to Home Screen gives it the whole
+screen. The page uses port 8080 and its stream 8081: allow both through the
+PC's firewall the first time Windows asks.
+
 ## Driving a running game (agent control channel)
 
 `eapp` can serve a local control socket so scripts and agents can play a game

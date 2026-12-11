@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>fliwheel</title>
+<style>
+  :root {
+    --shell-a: #f4f4f2; --shell-b: #d9dad7; --shell-edge: #b9bab7;
+    --wheel: #fbfbfa; --wheel-edge: #cfd0cd; --label: #9a9c9f;
+    --screen-bg: #e9eef2; --sel-a: #6fb3ff; --sel-b: #2f7fe0;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 20%, #3a3f47, #15171b 70%); overflow: hidden;
+    font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none;
+    touch-action: none; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  /* The device keeps an iPod classic's proportions and fits the window. */
+  #ipod { position: relative; width: min(94vw, 58vh); aspect-ratio: 61.8 / 103.5;
+    background: linear-gradient(160deg, var(--shell-a), var(--shell-b));
+    border-radius: 7% / 4.2%; box-shadow: 0 0 0 1.5px var(--shell-edge) inset, 0 18px 50px rgba(0,0,0,.55), 0 2px 0 #fff inset; }
+  #ipod.black { --shell-a: #3b3d41; --shell-b: #1d1e21; --shell-edge: #111; --wheel: #2a2b2e; --wheel-edge: #121314; --label: #c9cbce; }
+  #bezel { position: absolute; left: 7.5%; right: 7.5%; top: 5.5%; aspect-ratio: 4 / 3; background: #0d0e10;
+    border-radius: 3%; padding: 2.2%; box-shadow: 0 1px 0 rgba(255,255,255,.6), 0 0 0 1px rgba(0,0,0,.4) inset; }
+  #screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 1.5%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #glare { position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(155deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 42%); }
+
+  /* iPod-style menu inside the screen. */
+  #menu { position: absolute; inset: 0; background: var(--screen-bg); display: flex; flex-direction: column; font-size: 3.4cqw; }
+  #screen { container-type: inline-size; }
+  #bar { height: 11%; display: flex; align-items: center; justify-content: center; position: relative;
+    background: linear-gradient(#fdfdfd, #c9ced3); border-bottom: 1px solid #8f969d; font-weight: 600; font-size: 4.4cqw; color: #111; }
+  #bar .batt { position: absolute; right: 3%; width: 7%; height: 42%; border: 1px solid #333; border-radius: 2px; }
+  #bar .batt::after { content: ""; position: absolute; inset: 1px; right: 18%; background: linear-gradient(#9be36b, #3fa50c); }
+  #bar .lock { position: absolute; left: 3%; font-size: 3.4cqw; color: #333; }
+  #split { flex: 1; display: flex; min-height: 0; }
+  #list { flex: 1 1 52%; overflow: hidden; position: relative; background: #fff; }
+  #rows { position: absolute; left: 0; right: 0; top: 0; transition: transform .08s linear; }
+  .row { height: 9.4cqw; display: flex; align-items: center; padding: 0 3.5cqw; font-size: 4.1cqw; color: #111; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #eef0f2; }
+  .row span { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .row .chev { flex: 0 0 auto; color: #888; margin-left: 1cqw; }
+  .row.sel { background: linear-gradient(var(--sel-a), var(--sel-b)); color: #fff; }
+  .row.sel .chev { color: #fff; }
+  #art { flex: 1 1 48%; background: #000; position: relative; border-left: 1px solid #8f969d; display: flex; flex-direction: column; }
+  #art img { width: 100%; flex: 1; min-height: 0; object-fit: cover; }
+  #plat { display: flex; gap: 1.6cqw; padding: 1.8cqw; background: linear-gradient(#2c2f34, #15171a); justify-content: center; }
+  .chip { font-size: 3.2cqw; padding: .6cqw 2.4cqw; border-radius: 999px; color: #cfd3d8; border: 1px solid #5d636b; }
+  .chip.on { background: #e9eef2; color: #111; border-color: #e9eef2; }
+  .chip.off { opacity: .3; }
+  #msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center;
+    background: rgba(233,238,242,.92); color: #222; font-size: 4.2cqw; padding: 8%; }
+
+  /* Click wheel. */
+  #wheel { position: absolute; left: 50%; top: 67.5%; width: 74%; aspect-ratio: 1; transform: translate(-50%, -50%);
+    border-radius: 50%; background: radial-gradient(circle at 50% 35%, #fff, var(--wheel) 60%);
+    box-shadow: 0 0 0 1px var(--wheel-edge), 0 2px 3px rgba(0,0,0,.12) inset, 0 -1px 0 rgba(255,255,255,.7); touch-action: none; }
+  #ipod.black #wheel { background: radial-gradient(circle at 50% 35%, #3a3b3e, var(--wheel) 60%); }
+  .lbl { position: absolute; color: var(--label); font-weight: 700; pointer-events: none; font-size: min(3.9vw, 2.3vh); letter-spacing: .04em; }
+  .lbl.top { top: 8%; left: 50%; transform: translateX(-50%); }
+  .lbl.bot { bottom: 8%; left: 50%; transform: translateX(-50%); }
+  .lbl.lft { left: 8%; top: 50%; transform: translateY(-50%); }
+  .lbl.rgt { right: 8%; top: 50%; transform: translateY(-50%); }
+  .lbl svg { width: min(6.4vw, 3.8vh); height: auto; display: block; fill: var(--label); }
+  #center { position: absolute; left: 50%; top: 50%; width: 37%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
+    background: linear-gradient(var(--shell-a), var(--shell-b)); box-shadow: 0 0 0 1px var(--wheel-edge), 0 1px 2px rgba(0,0,0,.15); }
+  #center.down, .lbl.down { filter: brightness(.88); }
+  #wheel.pressed-top .lbl.top, #wheel.pressed-bot .lbl.bot, #wheel.pressed-lft .lbl.lft, #wheel.pressed-rgt .lbl.rgt { color: #3b82f6; }
+  #wheel.pressed-top .lbl.top svg, #wheel.pressed-bot .lbl.bot svg, #wheel.pressed-lft .lbl.lft svg, #wheel.pressed-rgt .lbl.rgt svg { fill: #3b82f6; }
+
+  /* Corner controls outside the device. */
+  .pill { position: fixed; top: calc(env(safe-area-inset-top) + 10px); z-index: 5; font-size: 14px; color: #e8eaed; padding: 7px 13px;
+    border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(6px); }
+  #back { left: 12px; display: none; }
+  #skin { right: 12px; }
+</style>
+</head>
+<body>
+<div class="pill" id="back">◀ Games</div>
+<div class="pill" id="skin">◐</div>
+<div id="wrap">
+  <div id="ipod">
+    <div id="bezel"><div id="screen">
+      <canvas id="cv" width="320" height="240"></canvas>
+      <div id="menu">
+        <div id="bar"><span class="lock">▶</span><span id="bartitle">Games</span><span class="batt"></span></div>
+        <div id="split">
+          <div id="list"><div id="rows"></div></div>
+          <div id="art"><img id="artimg" alt=""><div id="plat"><span class="chip" data-p="1">5G</span><span class="chip" data-p="2">nano</span></div></div>
+        </div>
+        <div id="msg"></div>
+      </div>
+      <div id="glare"></div>
+    </div></div>
+    <div id="wheel">
+      <div class="lbl top">MENU</div>
+      <div class="lbl lft"><svg viewBox="0 0 40 20"><path d="M20 10 34 2v16zM6 10 20 2v16zM2 2h3v16H2z"/></svg></div>
+      <div class="lbl rgt"><svg viewBox="0 0 40 20"><path d="M20 10 6 2v16zM34 10 20 2v16zM35 2h3v16h-3z"/></svg></div>
+      <div class="lbl bot"><svg viewBox="0 0 40 20"><path d="M4 2l14 8-14 8zM24 2h4v16h-4zM32 2h4v16h-4z"/></svg></div>
+      <div id="center"></div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d"), img = ctx.createImageData(320, 240);
+const px32 = new Uint32Array(img.data.buffer);
+let games = [], sel = 0, plat = {}, mode = "menu", ws = null, wsPort = 0, current = null;
+// Games whose wheel is read as an absolute finger position.
+const TOUCH_GAMES = new Set(["66666", "55555"]);
+
+// ---------- audio ----------
+let actx = null;
+const sfxCache = new Map();
+const music = new Audio();
+music.preload = "auto";
+function unlockAudio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (actx && actx.state !== "running") actx.resume();
+}
+async function playSfx(url) {
+  if (!actx) return;
+  try {
+    let buf = sfxCache.get(url);
+    if (!buf) {
+      const data = await (await fetch(url)).arrayBuffer();
+      buf = await actx.decodeAudioData(data);
+      sfxCache.set(url, buf);
+    }
+    const src = actx.createBufferSource();
+    src.buffer = buf; src.connect(actx.destination); src.start();
+  } catch (e) { console.warn("sfx", url, e); }
+}
+function onAudio(m) {
+  if (m.a === "sfx") playSfx(m.u);
+  else if (m.a === "music") { music.src = m.u; music.loop = !!m.r; music.play().catch(() => {}); }
+  else if (m.a === "mstop" || m.a === "stop") { music.pause(); }
+  else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
+}
+
+// ---------- menu ----------
+async function loadGames() {
+  const r = await (await fetch("/api/games")).json();
+  games = r.games; wsPort = r.ws;
+  games.forEach((g) => plat[g.id] = plat[g.id] || g.p[0]);
+  const rows = $("rows"); rows.innerHTML = "";
+  games.forEach((g, i) => {
+    const d = document.createElement("div");
+    d.className = "row"; d.innerHTML = `<span></span><b class="chev">›</b>`;
+    d.firstChild.textContent = g.title;
+    d.addEventListener("click", () => { if (sel === i) launch(); else { sel = i; drawMenu(); } });
+    rows.appendChild(d);
+  });
+  const st = await (await fetch("/api/state")).json();
+  drawMenu();
+  if (st.session) { const i = games.findIndex((g) => g.id === st.session.id); if (i >= 0) sel = i; }
+}
+function drawMenu() {
+  const rows = $("rows").children;
+  for (let i = 0; i < rows.length; i++) rows[i].classList.toggle("sel", i === sel);
+  const list = $("list"), rowH = rows[0] ? rows[0].offsetHeight : 20;
+  const visible = Math.floor(list.clientHeight / rowH);
+  let top = Math.min(Math.max(0, sel - Math.floor(visible / 2)), Math.max(0, games.length - visible));
+  $("rows").style.transform = `translateY(${-top * rowH}px)`;
+  const g = games[sel]; if (!g) return;
+  $("artimg").src = `/art/${encodeURIComponent(g.id)}`;
+  document.querySelectorAll(".chip").forEach((c) => {
+    const p = +c.dataset.p;
+    c.classList.toggle("on", plat[g.id] === p);
+    c.classList.toggle("off", !g.p.includes(p));
+  });
+}
+document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const g = games[sel], p = +c.dataset.p;
+  if (g && g.p.includes(p)) { plat[g.id] = p; drawMenu(); }
+}));
+function menuMove(n) { sel = Math.max(0, Math.min(games.length - 1, sel + n)); drawMenu(); }
+function menuToggle() { const g = games[sel]; if (g && g.p.length > 1) { plat[g.id] = plat[g.id] === 1 ? 2 : 1; drawMenu(); } }
+function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "flex" : "none"; }
+
+async function launch() {
+  const g = games[sel]; if (!g) return;
+  unlockAudio();
+  showMsg(`Loading ${g.title}…`);
+  const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id] }) });
+  const j = await r.json();
+  if (!j.ok) { showMsg(`Could not start: ${j.error}`); setTimeout(() => showMsg(""), 2500); return; }
+  current = g; showMsg("");
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
+  mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block";
+  connect();
+}
+async function exitGame() {
+  mode = "menu"; current = null;
+  $("menu").style.display = "flex"; $("back").style.display = "none";
+  music.pause();
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  await fetch("/api/stop", { method: "POST" });
+  drawMenu();
+}
+$("back").addEventListener("click", exitGame);
+$("skin").addEventListener("click", () => { $("ipod").classList.toggle("black"); localStorage.skin = $("ipod").classList.contains("black") ? "b" : "w"; });
+if (localStorage.skin === "b") $("ipod").classList.add("black");
+
+// ---------- stream ----------
+let decoding = false, pendingFrame = null;
+function connect() {
+  ws = new WebSocket(`ws://${location.hostname}:${wsPort}/`);
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => {
+    if (typeof e.data === "string") { try { onAudio(JSON.parse(e.data)); } catch (x) {} return; }
+    pendingFrame = e.data; if (!decoding) decodeNext();
+  };
+  ws.onclose = () => { if (mode === "game") setTimeout(connect, 800); };
+}
+async function decodeNext() {
+  if (!pendingFrame) return;
+  const data = pendingFrame; pendingFrame = null; decoding = true;
+  try {
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const raw = new Uint16Array(await new Response(stream).arrayBuffer());
+    for (let i = 0; i < 76800; i++) {
+      const v = raw[i];
+      const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+      px32[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
+    }
+    ctx.putImageData(img, 0, 0);
+  } catch (e) { console.warn(e); }
+  decoding = false;
+  if (pendingFrame) decodeNext();
+}
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+// ---------- click wheel ----------
+const wheel = $("wheel"), center = $("center");
+const ZONES = { top: "menu", bot: "play", lft: "left", rgt: "right" };
+const CLASS = { menu: "top", play: "bot", left: "lft", right: "rgt" };
+function geo(e) {
+  const r = wheel.getBoundingClientRect();
+  const x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+  return { ang: Math.atan2(y, x) * 180 / Math.PI, dist: Math.hypot(x, y) / (r.width / 2) };
+}
+function zoneOf(ang) {
+  if (ang > -135 && ang <= -45) return "menu";
+  if (ang > -45 && ang <= 45) return "right";
+  if (ang > 45 && ang <= 135) return "play";
+  return "left";
+}
+function touchPos(ang) { // 0 = right, 64 = top, counter-clockwise, as the iPod reports it
+  let a = -ang; if (a < 0) a += 360; return Math.round(a / 360 * 256) & 255;
+}
+function pressButton(name, down) {
+  wheel.classList.toggle("pressed-" + CLASS[name], down);
+  if (mode === "game") { send({ k: name, d: down }); return; }
+  if (!down) return;
+  if (name === "right" || name === "left") menuToggle();
+  if (name === "play") launch();
+}
+let finger = null;
+wheel.addEventListener("pointerdown", (e) => {
+  if (e.target === center) return;
+  unlockAudio();
+  wheel.setPointerCapture(e.pointerId);
+  const { ang } = geo(e);
+  finger = { id: e.pointerId, last: ang, total: 0, acc: 0, zone: zoneOf(ang), held: false, rotating: false,
+    timer: setTimeout(() => { if (finger && !finger.rotating) { finger.held = true; pressButton(finger.zone, true); } }, 140) };
+  if (mode === "game" && current && TOUCH_GAMES.has(current.id)) send({ t: touchPos(ang) });
+  e.preventDefault();
+});
+wheel.addEventListener("pointermove", (e) => {
+  if (!finger || e.pointerId !== finger.id) return;
+  const { ang } = geo(e);
+  let d = ang - finger.last; if (d > 180) d -= 360; if (d < -180) d += 360;
+  finger.last = ang; finger.total += Math.abs(d);
+  if (!finger.rotating && finger.total > 9 && !finger.held) { finger.rotating = true; clearTimeout(finger.timer); }
+  if (!finger.rotating) return;
+  if (mode === "game") {
+    // One wheel unit is 7.5 degrees; clockwise scrolls forward.
+    send({ w: d / 7.5 });
+    if (current && TOUCH_GAMES.has(current.id)) send({ t: touchPos(ang) });
+  } else {
+    finger.acc += d;
+    while (finger.acc >= 18) { finger.acc -= 18; menuMove(1); }
+    while (finger.acc <= -18) { finger.acc += 18; menuMove(-1); }
+  }
+});
+function endFinger(e) {
+  if (!finger || e.pointerId !== finger.id) return;
+  clearTimeout(finger.timer);
+  const f = finger; finger = null;
+  if (f.held) { pressButton(f.zone, false); return; }
+  if (!f.rotating) { pressButton(f.zone, true); setTimeout(() => pressButton(f.zone, false), 90); }
+}
+wheel.addEventListener("pointerup", endFinger);
+wheel.addEventListener("pointercancel", endFinger);
+center.addEventListener("pointerdown", (e) => {
+  e.stopPropagation(); e.preventDefault(); unlockAudio();
+  center.setPointerCapture(e.pointerId); center.classList.add("down");
+  if (mode === "game") send({ k: "action", d: true }); else launch();
+});
+const centerUp = () => { center.classList.remove("down"); if (mode === "game") send({ k: "action", d: false }); };
+center.addEventListener("pointerup", centerUp);
+center.addEventListener("pointercancel", centerUp);
+
+// Keyboard for testing on a computer.
+const KEYS = { Enter: "action", " ": "action", Escape: "menu", m: "menu", ArrowLeft: "left", ArrowRight: "right", p: "play", ArrowDown: "play", ArrowUp: "up" };
+addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  if (mode === "menu") {
+    if (e.key === "ArrowDown") menuMove(1); else if (e.key === "ArrowUp") menuMove(-1);
+    else if (e.key === "Enter") launch(); else if (e.key === "ArrowLeft" || e.key === "ArrowRight") menuToggle();
+    return;
+  }
+  if (e.key === "[" || e.key === "]") { send({ w: e.key === "]" ? 2 : -2 }); return; }
+  if (KEYS[e.key]) send({ k: KEYS[e.key], d: true });
+});
+addEventListener("keyup", (e) => { if (mode === "game" && KEYS[e.key]) send({ k: KEYS[e.key], d: false }); });
+addEventListener("resize", drawMenu);
+document.addEventListener("gesturestart", (e) => e.preventDefault());
+loadGames();
+</script>
+</body>
+</html>

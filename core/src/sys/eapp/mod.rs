@@ -14300,6 +14300,12 @@ fn plist_value_after<'a>(dict: &'a str, name: &str, tag: &str) -> Option<&'a str
 /// The executable `Manifest.plist` lists for a games platform. Platform 1 is
 /// the 5G/5.5G iPod, the device this runner models; platform 2 and later are
 /// builds for the nano 3G, classic and nano 4G, which import other modules.
+/// Whether a bundle's manifest lists a build for `platform` (1 = 5G,
+/// 2 = nano 3G / classic) whose executable is present.
+pub fn bundle_has_platform(bundle_dir: &Path, platform: u32) -> bool {
+    manifest_platform_executable(bundle_dir, platform).is_some()
+}
+
 fn manifest_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
     let text = fs::read_to_string(bundle_dir.join("Manifest.plist")).ok()?;
     let start = text.find("<key>Platforms</key>")?;
