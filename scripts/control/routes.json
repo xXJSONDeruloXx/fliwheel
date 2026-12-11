@@ -1,7 +1,7 @@
 {
   "12345": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
   "12346": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
-  "66666": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}},
+  "66666": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"}, "confirm": ["touch 64 3", "wait 3", "touch 68 3", "wait 3", "touch 72 3", "wait 3", "touch 76 3", "wait 3", "touch 80 3", "wait 3", "touch 84 3", "wait 3", "touch 88 3", "wait 3", "touch 92 3", "wait 3", "touch 96 3", "wait 3", "touch 100 3", "wait 18"]},
   "AAAAA": {"env": {"FLIWHEEL_EXPERIMENTAL_GL_HLE": "1", "FLIWHEEL_GL_GATE_B": "1", "FLIWHEEL_GL_LIVE_CONTINUOUS": "1", "FLIWHEEL_GL_PRESENT_VFLIP": "1"},
             "confirm": ["wheel -3 1", "wait 12", "wheel -3 1", "wait 12"]},
   "14020": {"confirm": ["wheel -3 1", "wait 12", "wheel -3 1", "wait 12"]},
