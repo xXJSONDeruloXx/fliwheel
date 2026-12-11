@@ -17,8 +17,8 @@
   "15042": {"confirm": ["press action 60", "wait 40"], "rounds": 12},
   "21008": {"rounds": 14},
   "1B200": {"confirm": ["press left 3", "wait 25", "press left 3", "wait 25"], "rounds": 12},
-  "77770": {"confirm": ["wheel 1 60"], "rounds": 13},
+  "77770": {"confirm": ["wheel 1 600", "wait 10"], "rounds": 13},
   "77777": {"confirm": ["wheel 1 60"], "rounds": 13},
   "88888": {"confirm": ["wheel 1 60"], "rounds": 13},
-  "88908": {"confirm": ["wheel 1 60"], "rounds": 13}
+  "88908": {"confirm": ["wheel 1 600", "wait 10"], "rounds": 16}
 }
