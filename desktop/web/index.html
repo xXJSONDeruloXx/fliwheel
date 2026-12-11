@@ -124,23 +124,51 @@ function unlockAudio() {
   if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
   if (actx && actx.state !== "running") actx.resume();
 }
-async function playSfx(url) {
+// Each sample is fetched and decoded once (the promise is cached, so a
+// preload and an early trigger share one download).
+function loadSample(url) {
+  if (!actx) return Promise.resolve(null);
+  let p = sfxCache.get(url);
+  if (!p) {
+    p = fetch(url).then((r) => r.arrayBuffer())
+      .then((d) => new Promise((ok, bad) => actx.decodeAudioData(d, ok, bad)))
+      .catch((e) => { console.warn("sample", url, e); sfxCache.delete(url); return null; });
+    sfxCache.set(url, p);
+  }
+  return p;
+}
+// One playing source per game voice handle: a retrigger replaces it and the
+// game's stop silences it, as on the device.
+const voices = new Map();
+function stopVoice(h) {
+  const v = voices.get(h);
+  if (v) { try { v.stop(); } catch (e) {} voices.delete(h); }
+}
+async function playSfx(m) {
   if (!actx) return;
-  try {
-    let buf = sfxCache.get(url);
-    if (!buf) {
-      const data = await (await fetch(url)).arrayBuffer();
-      buf = await actx.decodeAudioData(data);
-      sfxCache.set(url, buf);
-    }
-    const src = actx.createBufferSource();
-    src.buffer = buf; src.connect(actx.destination); src.start();
-  } catch (e) { console.warn("sfx", url, e); }
+  const t = actx.currentTime;
+  const buf = await loadSample(m.u);
+  if (!buf) return;
+  // A sample that arrives late is dropped rather than played out of step.
+  if (actx.currentTime - t > 0.25) return;
+  if (m.h !== undefined) stopVoice(m.h);
+  const src = actx.createBufferSource();
+  src.buffer = buf;
+  if (m.r) src.playbackRate.value = m.r;
+  let out = actx.destination;
+  if (m.v !== undefined && m.v < 1) { const g = actx.createGain(); g.gain.value = m.v; g.connect(out); out = g; }
+  src.connect(out);
+  src.onended = () => { if (m.h !== undefined && voices.get(m.h) === src) voices.delete(m.h); };
+  if (m.h !== undefined) voices.set(m.h, src);
+  src.start();
 }
 function onAudio(m) {
-  if (m.a === "sfx") playSfx(m.u);
+  if (m.a === "sfx") playSfx(m);
+  else if (m.a === "pre") loadSample(m.u);
+  else if (m.a === "sstop") stopVoice(m.h);
   else if (m.a === "music") { music.src = m.u; music.loop = !!m.r; music.play().catch(() => {}); }
-  else if (m.a === "mstop" || m.a === "stop") { music.pause(); }
+  else if (m.a === "mstop") { music.pause(); }
+  else if (m.a === "stop") { music.pause(); for (const h of [...voices.keys()]) stopVoice(h); }
   else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
 }
 

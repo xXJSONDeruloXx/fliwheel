@@ -23,6 +23,7 @@ use flate2::Compression;
 use fliwheel_core::gui::{ButtonCallback, ScrollCallback, TakeControls};
 use fliwheel_core::sys::eapp::{
     bundle_has_platform, Eapp, EappKey, AUDIO_EVENT_MUSIC, AUDIO_EVENT_MUSIC_PAUSE, AUDIO_EVENT_MUSIC_STOP,
+    AUDIO_EVENT_PRELOAD, AUDIO_EVENT_VOICE, AUDIO_EVENT_VOICE_STOP,
 };
 use serde_json::{json, Value};
 use structopt::StructOpt;
@@ -250,6 +251,22 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
                         if let Some(p) = ev.host_path.as_deref() {
                             let u = audio_url(&shared2, p);
                             push_event(&shared2, json!({"a": "music", "u": u, "r": ev.resource_index != 0}));
+                        }
+                    }
+                    AUDIO_EVENT_VOICE_STOP => push_event(&shared2, json!({"a": "sstop", "h": ev.resource_index})),
+                    AUDIO_EVENT_PRELOAD => {
+                        if let Some(p) = ev.host_path.as_deref() {
+                            let u = audio_url(&shared2, p);
+                            push_event(&shared2, json!({"a": "pre", "u": u}));
+                        }
+                    }
+                    AUDIO_EVENT_VOICE => {
+                        if let Some(p) = ev.host_path.as_deref() {
+                            let u = audio_url(&shared2, p);
+                            push_event(
+                                &shared2,
+                                json!({"a": "sfx", "u": u, "h": ev.resource_index, "r": ev.rate, "v": ev.volume}),
+                            );
                         }
                     }
                     _ => {

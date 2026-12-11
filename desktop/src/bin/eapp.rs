@@ -10,6 +10,7 @@ use std::sync::mpsc as chan;
 use fliwheel_core::gui::{ButtonCallback, RenderCallback, ScrollCallback, TakeControls};
 use fliwheel_core::sys::eapp::{
     Eapp, EappAudioEventQueue, EappBinds, EappKey, AUDIO_EVENT_MUSIC, AUDIO_EVENT_MUSIC_PAUSE,
+    AUDIO_EVENT_PRELOAD, AUDIO_EVENT_VOICE, AUDIO_EVENT_VOICE_STOP,
     AUDIO_EVENT_MUSIC_STOP,
 };
 use minifb::{Key, ScaleMode, Window, WindowOptions};
@@ -180,6 +181,38 @@ impl DesktopAudio {
                 }
                 AUDIO_EVENT_MUSIC => {
                     self.play_music(event.host_path.as_deref(), event.resource_index != 0);
+                    continue;
+                }
+                AUDIO_EVENT_PRELOAD => continue,
+                AUDIO_EVENT_VOICE_STOP => {
+                    let tag = PathBuf::from(format!("voice:{}", event.resource_index));
+                    self.voices.retain(|v| {
+                        if v.path == tag {
+                            v.sink.stop();
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    continue;
+                }
+                AUDIO_EVENT_VOICE => {
+                    // One sink per game source: a new trigger replaces it.
+                    let tag = PathBuf::from(format!("voice:{}", event.resource_index));
+                    self.voices.retain(|v| {
+                        if v.path == tag {
+                            v.sink.stop();
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    let Some(path) = event.host_path.as_deref() else { continue };
+                    let Ok(source) = File::open(path).map_err(|e| e.to_string()).and_then(decode_audio) else { continue };
+                    let Ok(sink) = Sink::try_new(&self.handle) else { continue };
+                    sink.set_volume(event.volume);
+                    sink.append(source.speed(event.rate));
+                    self.voices.push(DesktopAudioVoice { path: tag, sink });
                     continue;
                 }
                 _ => {}

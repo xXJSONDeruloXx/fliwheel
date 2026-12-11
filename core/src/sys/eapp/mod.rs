@@ -505,9 +505,22 @@ pub struct EappAudioEvent {
     pub resource_type: u32,
     pub resource_index: u32,
     pub host_path: Option<PathBuf>,
+    /// Playback speed (1.0 = as recorded); a PCM voice's pitch.
+    pub rate: f32,
+    /// Gain, 0.0 to 1.0.
+    pub volume: f32,
 }
 
 pub type EappAudioEventQueue = Arc<Mutex<VecDeque<EappAudioEvent>>>;
+
+/// `resource_type` of a PCM effect voice: `resource_index` is the game's
+/// source handle; a new trigger on the same handle replaces the old one.
+pub const AUDIO_EVENT_VOICE: u32 = 0x5643_4500;
+/// `resource_type` of an event that stops the voice `resource_index`.
+pub const AUDIO_EVENT_VOICE_STOP: u32 = 0x5643_5354;
+/// `resource_type` of an event that names a sample the game has loaded, so
+/// a frontend can decode it before its first use. Not to be played.
+pub const AUDIO_EVENT_PRELOAD: u32 = 0x5052_454c;
 
 /// `resource_type` of an audio event that starts a now-playing entry.
 pub const AUDIO_EVENT_MUSIC: u32 = 0x5354_524d;
@@ -863,6 +876,8 @@ pub struct Eapp {
     /// source. Keep this separate from host-path identity so the two halves
     /// of the ABI cannot accidentally alias one another.
     audio_fields: HashMap<(u32, u32), u32>,
+    /// Each PCM source's WAV, keyed by what it was written from.
+    pcm_wavs: HashMap<u32, ((u32, u32, u32, u32, u32), PathBuf)>,
     /// PopCap titles register each sound source immediately before its async
     /// WAV header read. Keep the most recent source until that read supplies
     /// the host path, then bind the path to the synthetic handle.
@@ -1291,6 +1306,7 @@ impl Eapp {
             audio_handles: HashMap::new(),
             next_audio_handle: 1,
             audio_fields: HashMap::new(),
+            pcm_wavs: HashMap::new(),
             audio_pending_asset_handle: None,
             audio_pacman_pending_handles: VecDeque::new(),
             audio_mspacman_pending_asset_paths: VecDeque::new(),
@@ -8463,6 +8479,9 @@ impl Eapp {
                     _ => 3,
                 };
                 self.audio_fields.insert((args[0], 0x3d), state);
+                if ordinal == 5 && !self.has_title_sfx_path() {
+                    self.queue_audio_event(AUDIO_EVENT_VOICE_STOP, args[0], None);
+                }
                 0
             }
             8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 | 18 | 20 => {
@@ -8490,6 +8509,13 @@ impl Eapp {
                     args[1]
                 };
                 self.audio_fields.insert((args[0], offset), value);
+                // `#17(source, 1)` marks a source loaded: let the frontend
+                // decode it now so its first trigger plays on time.
+                if ordinal == 17 && value == 1 && !self.has_title_sfx_path() {
+                    if let Some(path) = self.pcm_source_wav(args[0]) {
+                        self.queue_audio_event(AUDIO_EVENT_PRELOAD, args[0], Some(path));
+                    }
+                }
                 0
             }
             7 => {
@@ -11673,35 +11699,27 @@ impl Eapp {
             || self.uses_mspacman_wav_audio_source_abi()
     }
 
-    /// A PCM voice the game started with `Audio:17(voice, 1)` after
-    /// describing it: `#7` buffer and length, `#10` rate, `#11` channels,
-    /// `#12` bits. The samples are written out as a WAV and queued like any
-    /// other effect, so the host mixer plays exactly what the game supplied.
-    fn play_generic_pcm_voice(&mut self, voice: u32) {
+    /// A game PCM source (`Audio:0` handle) as described by `#7` buffer and
+    /// length, `#10` rate, `#11` channels and `#12` bits, written out once as
+    /// a WAV at its recorded rate.
+    fn pcm_source_wav(&mut self, voice: u32) -> Option<PathBuf> {
         let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
-        let (Some(ptr), Some(len)) = (field(self, 0x100), field(self, 0x104)) else { return };
-        let base_rate = field(self, 0x10).filter(|r| (4000..=96_000).contains(r)).unwrap_or(22_050);
-        // `#15` is a signed pitch offset in 1/1024ths of the sample rate:
-        // Peggle raises each successive peg hit a semitone (-471, -439, -406
-        // ... step by a factor of 1.058).
-        let pitch = field(self, 0x20).map(|v| v as i32).filter(|v| (-1000..=4096).contains(v)).unwrap_or(0);
-        let rate = ((base_rate as i64 * (1024 + pitch as i64)) / 1024).clamp(2000, 192_000) as u32;
-        // `#13` is the volume, 0x7fff for full.
-        let volume = field(self, 0x1c).map(|v| v.min(0x7fff)).unwrap_or(0x7fff);
+        let (ptr, len) = (field(self, 0x100)?, field(self, 0x104)?);
+        let rate = field(self, 0x10).filter(|r| (4000..=96_000).contains(r)).unwrap_or(22_050);
         let channels = field(self, 0x14).filter(|c| (1..=2).contains(c)).unwrap_or(1);
         let bits = field(self, 0x18).filter(|b| *b == 8 || *b == 16).unwrap_or(16);
         if ptr == 0 || len == 0 || len > 8 << 20 {
-            return;
+            return None;
         }
-        let Some(mut data) = self.read_guest_bytes(ptr, len as usize) else { return };
-        if volume < 0x7fff && bits == 16 {
-            for s in data.chunks_exact_mut(2) {
-                let v = i16::from_le_bytes([s[0], s[1]]) as i32 * volume as i32 / 0x7fff;
-                s.copy_from_slice(&(v as i16).to_le_bytes());
+        let key = (ptr, len, rate, channels, bits);
+        if let Some((k, p)) = self.pcm_wavs.get(&voice) {
+            if *k == key {
+                return Some(p.clone());
             }
         }
+        let data = self.read_guest_bytes(ptr, len as usize)?;
         let mut hasher = DefaultHasher::new();
-        (rate, channels, bits, volume).hash(&mut hasher);
+        (rate, channels, bits).hash(&mut hasher);
         data.hash(&mut hasher);
         let dir = std::env::temp_dir().join("fliwheel_pcm");
         let path = dir.join(format!("{:016x}.wav", hasher.finish()));
@@ -11723,11 +11741,24 @@ impl Eapp {
             wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
             wav.extend_from_slice(&data);
             if fs::write(&path, &wav).is_err() {
-                return;
+                return None;
             }
         }
-        info!(target: "EAPP_AUDIO", "pcm voice {} {} Hz {} ch {} bit {} bytes -> {}", voice, rate, channels, bits, len, path.display());
-        self.queue_audio_event(0x5043_4d00 | (voice & 0xff), voice, Some(path));
+        self.pcm_wavs.insert(voice, (key, path.clone()));
+        Some(path)
+    }
+
+    /// `Audio:2(source, ...)`: play the source at the pitch (`#15`, a signed
+    /// offset in 1/1024ths of its rate: Peggle raises each peg hit a semitone
+    /// with -471, -439, -406 ...) and volume (`#13`, 0x7fff full) set for it.
+    fn play_generic_pcm_voice(&mut self, voice: u32) {
+        let Some(path) = self.pcm_source_wav(voice) else { return };
+        let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
+        let pitch = field(self, 0x20).map(|v| v as i32).filter(|v| (-1000..=4096).contains(v)).unwrap_or(0);
+        let rate = (1024 + pitch) as f32 / 1024.0;
+        let volume = field(self, 0x1c).map(|v| v.min(0x7fff)).unwrap_or(0x7fff) as f32 / 32767.0;
+        info!(target: "EAPP_AUDIO", "pcm voice {} rate x{:.3} vol {:.2} -> {}", voice, rate, volume, path.display());
+        self.queue_audio_event_with(AUDIO_EVENT_VOICE, voice, Some(path), rate, volume);
     }
 
     fn queue_audio_event(
@@ -11736,11 +11767,24 @@ impl Eapp {
         resource_index: u32,
         host_path: Option<PathBuf>,
     ) {
+        self.queue_audio_event_with(resource_type, resource_index, host_path, 1.0, 1.0);
+    }
+
+    fn queue_audio_event_with(
+        &mut self,
+        resource_type: u32,
+        resource_index: u32,
+        host_path: Option<PathBuf>,
+        rate: f32,
+        volume: f32,
+    ) {
         let event = EappAudioEvent {
             frame: self.frame_counter,
             resource_type,
             resource_index,
             host_path: host_path.clone(),
+            rate,
+            volume,
         };
         if let Ok(mut queue) = self.audio_events.lock() {
             // A headless run may never drain the frontend queue. Keep the
