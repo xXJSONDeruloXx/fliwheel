@@ -916,6 +916,11 @@ pub struct Eapp {
     /// was last reported. Only the latest counts, and it lapses shortly after the
     /// reports stop (the finger lifted).
     live_touch: WheelTouch,
+    /// What the guest's frame callback returned last.
+    last_frame_result: u32,
+    /// The frame of the last file call, and the frame the game first asked to quit.
+    last_io_frame: u64,
+    exit_requested_at: Option<u64>,
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
@@ -1335,6 +1340,9 @@ impl Eapp {
             holdem_sfx_paths: Vec::new(),
             audio_events: Arc::new(Mutex::new(VecDeque::new())),
             live_touch: Arc::new(Mutex::new(None)),
+            last_frame_result: 0,
+            last_io_frame: 0,
+            exit_requested_at: None,
             async_dir_entries: Vec::new(),
             gl_trace_frames: None,
             gl_capture: None,
@@ -1435,6 +1443,29 @@ impl Eapp {
     /// every report while the finger rests (position 0 = right, 64 = top, counter-clockwise).
     pub fn wheel_touch(&self) -> WheelTouch {
         Arc::clone(&self.live_touch)
+    }
+
+    /// Whether the game has quit back to the iPod's menu and finished saving.
+    ///
+    /// A game asks to quit by setting the first byte of its application object (the
+    /// object RetailOS hands it at launch) to 6; it is 1 while the game runs. Seen in
+    /// EA (Tetris, Sudoku, Spore), PopCap (Peggle, Bejeweled), Mini Golf and Texas
+    /// Hold'em. Several are still saving when they set it, so this waits until the
+    /// state has held for 45 frames and no file call has come for 30.
+    pub fn guest_finished(&mut self) -> bool {
+        if self.app_object == 0 || self.bootstrap_phase != BootstrapPhase::Running {
+            return false;
+        }
+        let state = self.read_guest_bytes(self.app_object, 1).map(|b| b[0]).unwrap_or(0);
+        if state != 6 {
+            self.exit_requested_at = None;
+            return false;
+        }
+        if self.exit_requested_at.is_none() {
+            info!(target: "EAPP", "frame {}: the game asked to quit (app state 6)", self.frame_counter);
+        }
+        let at = *self.exit_requested_at.get_or_insert(self.frame_counter);
+        self.frame_counter.saturating_sub(at) >= 45 && self.frame_counter.saturating_sub(self.last_io_frame) >= 30
     }
 
     pub fn render_callback(&self) -> RenderCallback {
@@ -2601,6 +2632,10 @@ impl Eapp {
 
     fn handle_import(&mut self, import_idx: usize) -> FatalMemResult<()> {
         let import = self.imports[import_idx].clone();
+        // File activity, so a game that has asked to quit is let finish saving.
+        if import.module.contains("File") || import.module == "Filesytem" {
+            self.last_io_frame = self.frame_counter;
+        }
         let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
         self.record_pc(pc);
         let lr = self.cpu.reg_get(self.cpu.mode(), reg::LR);
@@ -11423,14 +11458,13 @@ impl Eapp {
                     self.drain_watch_log();
                     return;
                 }
+                let r0 = self.cpu.reg_get(self.cpu.mode(), 0);
                 if self.frame_counter == 1 || self.frame_counter % 600 == 0 {
-                    info!(
-                        target: "EAPP",
-                        "frame {} returned r0={:#010x}",
-                        self.frame_counter,
-                        self.cpu.reg_get(self.cpu.mode(), 0)
-                    );
+                    info!(target: "EAPP", "frame {} returned r0={:#010x}", self.frame_counter, r0);
+                } else if r0 != self.last_frame_result {
+                    debug!(target: "EAPP", "frame {} returned r0={:#010x}", self.frame_counter, r0);
                 }
+                self.last_frame_result = r0;
                 self.pace_frame();
                 self.poll_control();
                 self.maybe_apply_sims_input_ready();

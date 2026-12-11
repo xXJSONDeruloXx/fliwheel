@@ -374,6 +374,8 @@ function onAudio(m) {
   else if (m.a === "mstop") { music.pause(); }
   else if (m.a === "stop") { music.pause(); for (const h of [...voices.keys()]) stopVoice(h); }
   else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
+  // The game quit to the iPod's menu through its own Exit: back to the library.
+  else if (m.a === "exit") { if (mode === "game") exitGame(); }
 }
 
 // ---------- menu ----------

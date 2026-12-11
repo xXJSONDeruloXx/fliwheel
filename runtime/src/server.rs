@@ -190,6 +190,8 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
     let dir = game.dir.clone();
     let stop_game = stop.clone();
     let env = db::env_for(&game.id);
+    let shared_game = shared.clone();
+    let stop_mine = stop.clone();
     thread::Builder::new()
         .name(format!("game-{}", game.id))
         .stack_size(16 << 20)
@@ -221,6 +223,19 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
                 let t = Instant::now();
                 if let Err(e) = system.run_cycles(100_000) {
                     error!("game stopped: {:?}", e);
+                    break;
+                }
+                // The game quit back to the iPod's menu (its own Exit): end the session
+                // and send the page back to the library.
+                if system.guest_finished() {
+                    info!("the game quit to the menu");
+                    let mut s = shared_game.session.lock().unwrap();
+                    if s.as_ref().is_some_and(|s| Arc::ptr_eq(&s.stop, &stop_mine)) {
+                        *s = None;
+                    }
+                    drop(s);
+                    stop_game.store(true, Ordering::SeqCst);
+                    push_event(&shared_game, json!({"a": "exit"}));
                     break;
                 }
                 // A halted game returns at once; don't spin.
