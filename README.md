@@ -4,6 +4,35 @@
 executable, runs its ARM code, and stands in for the iPod's game runtime
 (OpenGLES, audio, files, the click wheel) with high-level emulation.
 
+## The app
+
+Download fliwheel for Windows, macOS, Linux or Android from the
+[releases page](https://github.com/xXJSONDeruloXx/fliwheel/releases). fliwheel
+ships no games and no keys: you bring the copies you own.
+
+- **First run** walks through adding your games (a folder of game bundles, a copy
+  of an iPod's `Games_RO`, or `.ipg` files from iTunes Media), adding keys for
+  purchased copies, and checking your controls.
+- **Library:** artwork, search, 5G / nano filters, and per game the model, the
+  wheel mode (Press, or Touch for games that read the finger's position) and
+  save data.
+- **Playing:** an on-screen click wheel (drag to turn, tap its buttons), the
+  keyboard (Enter select, Backspace menu, arrows, Q/E turn, Esc pause menu) or a
+  controller (A select, B menu, D-pad, shoulders or the right stick turn the
+  wheel, Start pauses). Housings: white, black, or the screen alone.
+- **Android:** full screen, the handheld's own buttons and sticks work, and on
+  dual-screen handhelds the game shows on the top screen with the wheel on the
+  bottom one. Copy games to
+  `Android/data/io.github.fliwheel/files/games` or import them from the app.
+- **Play on a phone:** Settings → Play on a phone serves the library to
+  browsers on the same Wi-Fi.
+- macOS builds are not notarised: the first time, right-click fliwheel and
+  choose Open.
+
+Build it yourself with `npm ci && npx tauri build` in `app/`
+(`scripts/release/android.sh` for the APK). The game database that sets each
+title's defaults is [`runtime/games.toml`](runtime/games.toml).
+
 ## Games
 
 A game bundle carries one executable per iPod: the **5G** build (platform 1,

@@ -14,4 +14,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --workspace --all-targets --all-features
+      # The Tauri app needs each platform's webview libraries; the release workflow builds it.
+      - run: cargo clippy --workspace --exclude fliwheel-app --all-targets --all-features
