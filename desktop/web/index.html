@@ -79,11 +79,14 @@
     border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(6px); }
   #back { left: 12px; display: none; }
   #skin { right: 12px; }
+  #mode { right: 58px; display: none; }
+  #mode.touch { background: rgba(59,130,246,.55); border-color: rgba(147,197,253,.6); }
 </style>
 </head>
 <body>
 <div class="pill" id="back">◀ Games</div>
 <div class="pill" id="skin">◐</div>
+<div class="pill" id="mode">Wheel: Press</div>
 <div id="wrap">
   <div id="ipod">
     <div id="bezel"><div id="screen">
@@ -113,8 +116,26 @@ const $ = (id) => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d"), img = ctx.createImageData(320, 240);
 const px32 = new Uint32Array(img.data.buffer);
 let games = [], sel = 0, plat = {}, mode = "menu", ws = null, wsPort = 0, current = null;
-// Games whose wheel is read as an absolute finger position.
-const TOUCH_GAMES = new Set(["66666", "55555"]);
+// Wheel mode, per game. "press": drag scrolls and the four labels are
+// buttons. "touch": the finger's position on the ring is reported for as long
+// as it rests there, like a real wheel being touched, and the labels are not
+// buttons (Phase, Bejeweled 1.0, Tetris 1.0 read the wheel this way).
+const TOUCH_GAMES = new Set(["66666", "55555", "1D000"]);
+function touchMode() {
+  if (!current) return false;
+  const saved = localStorage["wheel:" + current.id];
+  return saved ? saved === "touch" : TOUCH_GAMES.has(current.id);
+}
+function showMode() {
+  const m = $("mode"), t = touchMode();
+  m.textContent = t ? "Wheel: Touch" : "Wheel: Press";
+  m.classList.toggle("touch", t);
+}
+$("mode").addEventListener("click", () => {
+  if (!current) return;
+  localStorage["wheel:" + current.id] = touchMode() ? "press" : "touch";
+  showMode();
+});
 
 // ---------- audio ----------
 let actx = null;
@@ -223,12 +244,12 @@ async function launch() {
   if (!j.ok) { showMsg(`Could not start: ${j.error}`); setTimeout(() => showMsg(""), 2500); return; }
   current = g; showMsg("");
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
-  mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block";
+  mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode();
   connect();
 }
 async function exitGame() {
   mode = "menu"; current = null;
-  $("menu").style.display = "flex"; $("back").style.display = "none";
+  $("menu").style.display = "flex"; $("back").style.display = "none"; $("mode").style.display = "none";
   music.pause();
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   await fetch("/api/stop", { method: "POST" });
@@ -298,22 +319,31 @@ wheel.addEventListener("pointerdown", (e) => {
   unlockAudio();
   wheel.setPointerCapture(e.pointerId);
   const { ang } = geo(e);
+  if (mode === "game" && touchMode()) {
+    // Touch mode: report where the finger rests, refreshed while it stays
+    // (each report lasts a few frames), and never press a button.
+    finger = { id: e.pointerId, last: ang, touch: true,
+      timer: setInterval(() => { if (finger) send({ t: touchPos(finger.last) }); }, 60) };
+    send({ t: touchPos(ang) });
+    e.preventDefault();
+    return;
+  }
   finger = { id: e.pointerId, last: ang, total: 0, acc: 0, zone: zoneOf(ang), held: false, rotating: false,
     timer: setTimeout(() => { if (finger && !finger.rotating) { finger.held = true; pressButton(finger.zone, true); } }, 140) };
-  if (mode === "game" && current && TOUCH_GAMES.has(current.id)) send({ t: touchPos(ang) });
   e.preventDefault();
 });
 wheel.addEventListener("pointermove", (e) => {
   if (!finger || e.pointerId !== finger.id) return;
   const { ang } = geo(e);
   let d = ang - finger.last; if (d > 180) d -= 360; if (d < -180) d += 360;
-  finger.last = ang; finger.total += Math.abs(d);
+  finger.last = ang;
+  if (finger.touch) { send({ t: touchPos(ang) }); send({ w: d / 7.5 }); return; }
+  finger.total += Math.abs(d);
   if (!finger.rotating && finger.total > 9 && !finger.held) { finger.rotating = true; clearTimeout(finger.timer); }
   if (!finger.rotating) return;
   if (mode === "game") {
     // One wheel unit is 7.5 degrees; clockwise scrolls forward.
     send({ w: d / 7.5 });
-    if (current && TOUCH_GAMES.has(current.id)) send({ t: touchPos(ang) });
   } else {
     finger.acc += d;
     while (finger.acc >= 18) { finger.acc -= 18; menuMove(1); }
@@ -323,7 +353,9 @@ wheel.addEventListener("pointermove", (e) => {
 function endFinger(e) {
   if (!finger || e.pointerId !== finger.id) return;
   clearTimeout(finger.timer);
+  clearInterval(finger.timer);
   const f = finger; finger = null;
+  if (f.touch) return;
   if (f.held) { pressButton(f.zone, false); return; }
   if (!f.rotating) { pressButton(f.zone, true); setTimeout(() => pressButton(f.zone, false), 90); }
 }
