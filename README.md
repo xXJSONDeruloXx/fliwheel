@@ -10,6 +10,14 @@ Download fliwheel for Windows, macOS, Linux or Android from the
 [releases page](https://github.com/xXJSONDeruloXx/fliwheel/releases). fliwheel
 ships no games and no keys: you bring the copies you own.
 
+<p>
+<img src="docs/images/app/desktop-library.jpg" width="49%" alt="The library on Windows">
+<img src="docs/images/app/desktop-game.jpg" width="49%" alt="Peggle playing on the white housing">
+<img src="docs/images/app/desktop-options.jpg" width="49%" alt="A game's options: model and wheel mode">
+<img src="docs/images/app/desktop-pause.jpg" width="49%" alt="The pause menu">
+<img src="docs/images/app/android-library.jpg" width="49%" alt="The library on an Android handheld">
+</p>
+
 - **Adding games:** point it at a folder of game bundles, a copy of an iPod's
   `Games_RO`, or `.ipg` files from iTunes Media, or import files. Keys for
   purchased copies go in Settings; a banner says when any game needs one.
