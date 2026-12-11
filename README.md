@@ -10,10 +10,11 @@ Download fliwheel for Windows, macOS, Linux or Android from the
 [releases page](https://github.com/xXJSONDeruloXx/fliwheel/releases). fliwheel
 ships no games and no keys: you bring the copies you own.
 
-- **First run** walks through adding your games (a folder of game bundles, a copy
-  of an iPod's `Games_RO`, or `.ipg` files from iTunes Media), adding keys for
-  purchased copies, and checking your controls.
-- **Library:** artwork, search, 5G / nano filters, and per game the model, the
+- **Adding games:** point it at a folder of game bundles, a copy of an iPod's
+  `Games_RO`, or `.ipg` files from iTunes Media, or import files. Keys for
+  purchased copies go in Settings; a banner says when any game needs one.
+- **Library:** one tap or click plays a game; tap 5G or nano on a card to play
+  that version. The ⋯ on a card (or right-click, long-press, Y) sets its model,
   wheel mode (Press, or Touch for games that read the finger's position) and
   save data.
 - **Playing:** an on-screen click wheel (drag to turn, tap its buttons), the

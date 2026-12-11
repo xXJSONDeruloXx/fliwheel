@@ -213,7 +213,20 @@ function toggleWheelMode() {
   if (APP) { current.wheel = next; fetch("/api/game-settings", { method: "POST", body: JSON.stringify({ id: current.id, wheel: next }) }); }
   else localStorage["wheel:" + current.id] = next;
   showMode(); toast(next === "touch" ? "Wheel: Touch (finger position)" : "Wheel: Press (buttons and scrolling)");
+  syncScreens();
 }
+// Dual-screen handhelds: the game page and the wheel page on the other screen each keep
+// their own copy of the settings; whichever changes one tells the other.
+function syncScreens() {
+  if (!NATIVE || !NATIVE.toWheel) return;
+  const s = JSON.stringify({ housing: settings.housing, haptics: settings.haptics, show_buttons: settings.show_buttons, wheel: current && current.wheel });
+  if (WHEELONLY) NATIVE.fromWheel(s); else if (document.body.classList.contains("dual")) NATIVE.toWheel(s);
+}
+window.__fwSync = (s) => {
+  for (const k of ["housing", "haptics", "show_buttons"]) if (s[k] !== undefined && s[k] !== null) settings[k] = s[k];
+  if (current && s.wheel) current.wheel = s.wheel;
+  applyHousing(); applyPrefs(); if (current) showMode();
+};
 $("mode").addEventListener("click", toggleWheelMode);
 // ---------- haptics and the on-device buttons ----------
 // Android's own haptics through the app when it is there (no vibrate permission, and
@@ -236,6 +249,7 @@ function savePref(patch) {
   if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify(patch) });
   else for (const k in patch) localStorage["pref:" + k] = JSON.stringify(patch[k]);
   applyPrefs();
+  syncScreens();
 }
 // Screen only: the buttons along the top fade out while nothing moves.
 let idleTimer = 0;
@@ -258,10 +272,17 @@ function applyHousing() {
   layout();
 }
 function cycleHousing() {
-  settings.housing = HOUSINGS[(HOUSINGS.indexOf(settings.housing) + 1) % HOUSINGS.length];
+  // With the wheel on its own screen the game is always screen-only, so the housing
+  // only colours the wheel there: white or black.
+  const dual = document.body.classList.contains("dual") || WHEELONLY;
+  const order = dual ? ["white", "black"] : HOUSINGS;
+  const i = order.indexOf(settings.housing);
+  settings.housing = order[(i + 1) % order.length];
   if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify({ housing: settings.housing }) });
   else localStorage.skin = settings.housing;
   applyHousing();
+  toast("Housing: " + settings.housing[0].toUpperCase() + settings.housing.slice(1) + (dual ? " (the wheel screen)" : ""));
+  syncScreens();
 }
 function layout() {
   const coarse = matchMedia("(pointer: coarse)").matches;
@@ -634,6 +655,8 @@ function pauseNav(name) {
 addEventListener("keydown", (e) => {
   if (e.repeat) { if (bindingFor(e.key)) e.preventDefault(); return; }
   unlockAudio();
+  // Still loading in the app: Esc gives up and goes back to the library.
+  if (APP && mode === "menu" && e.key === "Escape") { exitGame(); return; }
   if (mode === "menu") {
     if (e.key === "ArrowDown") menuMove(1); else if (e.key === "ArrowUp") menuMove(-1);
     else if (e.key === "Enter") launch(); else if (e.key === "ArrowLeft" || e.key === "ArrowRight") menuToggle();
@@ -740,7 +763,13 @@ function padLoop() {
 }
 addEventListener("gamepadconnected", () => toast("Controller connected"));
 requestAnimationFrame(padLoop);
-addEventListener("message", (e) => { if (e.data && e.data.fliwheel === "pause") setPaused(true); });
+addEventListener("message", (e) => {
+  if (!e.data) return;
+  if (e.data.fliwheel === "pause") setPaused(true);
+  // Android's back button: open the pause menu, or close it; while the game is still
+  // loading, give up and go back to the library.
+  if (e.data.fliwheel === "back") { if (mode === "game") setPaused(!paused()); else if (APP) exitGame(); }
+});
 // iOS Safari ignores user-scalable=no: stop double-tap zoom on every
 // control by cancelling the touches themselves (pointer events still
 // arrive), and on the rest of the page by cancelling a second quick tap.

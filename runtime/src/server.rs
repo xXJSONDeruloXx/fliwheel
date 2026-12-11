@@ -79,6 +79,10 @@ pub struct Shared {
     events: Mutex<(u64, VecDeque<(u64, String)>)>,
     /// Audio files the page may fetch, by token.
     audio: Mutex<HashMap<String, PathBuf>>,
+    /// Counts stops, so a game still loading knows it was stopped meanwhile.
+    stops: std::sync::atomic::AtomicU64,
+    /// Held while a game starts.
+    starting: Mutex<()>,
 }
 
 impl Shared {
@@ -158,6 +162,8 @@ fn audio_url(shared: &Shared, path: &Path) -> String {
 }
 
 fn stop_session(shared: &Shared) {
+    // A start still in progress sees this and stops the game it was starting.
+    shared.stops.fetch_add(1, Ordering::SeqCst);
     if let Some(s) = shared.session.lock().unwrap().take() {
         s.stop.store(true, Ordering::SeqCst);
         info!("stopped {}", s.title);
@@ -174,7 +180,10 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
             game.title
         ));
     }
+    // One start at a time; a stop that arrives meanwhile cancels this one.
+    let _starting = shared.starting.lock().unwrap();
     stop_session(shared);
+    let stops_at_start = shared.stops.load(Ordering::SeqCst);
 
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
@@ -222,8 +231,19 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
         })
         .map_err(|e| e.to_string())?;
 
-    let (_title, mut render, audio_queue, controls, touch) =
-        rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "the game did not start".to_string())??;
+    let started = rx.recv_timeout(Duration::from_secs(30));
+    if shared.stops.load(Ordering::SeqCst) != stops_at_start {
+        // The player left while the game was loading.
+        stop.store(true, Ordering::SeqCst);
+        return Err("cancelled".into());
+    }
+    let (_title, mut render, audio_queue, controls, touch) = match started {
+        Ok(r) => r?,
+        Err(_) => {
+            stop.store(true, Ordering::SeqCst);
+            return Err("the game did not start".into());
+        }
+    };
     let title = game.title.clone();
 
     let (keys, wheel) = match controls {
@@ -425,6 +445,12 @@ fn json_reply(req: tiny_http::Request, status: u16, v: Value) {
 
 /// A page, read from the sources in a debug build so edits show on reload.
 fn page(name: &str, built_in: &str) -> Vec<u8> {
+    // FLIWHEEL_WEB_DIR serves the pages from a folder (editing them without a rebuild).
+    if let Some(dir) = std::env::var_os("FLIWHEEL_WEB_DIR") {
+        if let Ok(b) = std::fs::read(Path::new(&dir).join(name)) {
+            return b;
+        }
+    }
     if cfg!(debug_assertions) {
         if let Ok(b) = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("web").join(name)) {
             return b;
@@ -548,8 +574,17 @@ fn key_summary(shared: &Shared) -> Value {
     })
 }
 
+/// Each request on its own thread: a game that takes seconds to start must not hold up
+/// artwork, settings, or the stop that cancels it.
 fn serve_http(shared: Arc<Shared>, server: tiny_http::Server) {
-    for mut req in server.incoming_requests() {
+    for req in server.incoming_requests() {
+        let shared = shared.clone();
+        thread::spawn(move || handle_request(&shared, req));
+    }
+}
+
+fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
+    {
         let url = req.url().to_string();
         let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
         let path = path.to_string();
@@ -814,6 +849,8 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
         frame: Mutex::new((0, Arc::new(Vec::new()))),
         events: Mutex::new((0, VecDeque::new())),
         audio: Mutex::new(HashMap::new()),
+        stops: std::sync::atomic::AtomicU64::new(0),
+        starting: Mutex::new(()),
     });
     shared.rescan();
     let s2 = shared.clone();

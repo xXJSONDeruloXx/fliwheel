@@ -55,7 +55,7 @@ fn main() {
         eprintln!("could not start: {}", e);
         std::process::exit(1);
     });
-    if running.shared.game_count() == 0 {
+    if running.shared.game_count() == 0 && !args.app {
         eprintln!("no game bundles found in {}", args.library.display());
         std::process::exit(1);
     }

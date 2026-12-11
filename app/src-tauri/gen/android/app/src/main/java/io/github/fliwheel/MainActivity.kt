@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -36,6 +37,19 @@ class MainActivity : TauriActivity() {
     // A game has no touch for minutes at a time: keep the screen on.
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     immersive()
+    // Back opens the game's pause menu, closes a sheet or settings, and only leaves the
+    // app from the library itself.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() = handleBack()
+    })
+  }
+
+  fun handleBack() {
+    val wv = webView
+    if (wv == null) { moveTaskToBack(true); return }
+    wv.evaluateJavascript("(window.__fwBack&&window.__fwBack())?'1':'0'") { r ->
+      if (r?.contains("1") != true) moveTaskToBack(true)
+    }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -117,6 +131,23 @@ class MainActivity : TauriActivity() {
       v.vibrate(effect)
     }
 
+    /** The game screen's settings changed: tell the wheel screen. */
+    @JavascriptInterface
+    fun toWheel(json: String) {
+      runOnUiThread { wheel?.webView?.evaluateJavascript("window.__fwSync&&window.__fwSync($json)", null) }
+    }
+
+    /** The wheel screen's settings changed: tell the game (in the library's frame). */
+    @JavascriptInterface
+    fun fromWheel(json: String) {
+      runOnUiThread {
+        webView?.evaluateJavascript(
+          "(function(){var f=document.getElementById('player');" +
+            "if(f&&f.contentWindow&&f.contentWindow.__fwSync)f.contentWindow.__fwSync($json);})()", null
+        )
+      }
+    }
+
     /** The wheel screen's menu button: open the game's pause menu. */
     @JavascriptInterface
     fun pause() {
@@ -132,10 +163,27 @@ class MainActivity : TauriActivity() {
   /** The click wheel alone, on the second screen of a dual-screen handheld. */
   class WheelPresentation(private val activity: MainActivity, display: Display, private val url: String) :
     Presentation(activity, display) {
+    var webView: WebView? = null
+
+    // A touch on this screen moves Android's input focus here, and with it Back and the
+    // controller: neither may close this window, and both belong to the game.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+      if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+        if (event.action == KeyEvent.ACTION_UP) activity.handleBack()
+        return true
+      }
+      return activity.padKey(event) || super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+      activity.padMotion(event) || super.dispatchGenericMotionEvent(event)
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
       super.onCreate(savedInstanceState)
+      setCancelable(false)
       val wv = WebView(context)
+      webView = wv
       wv.settings.javaScriptEnabled = true
       wv.settings.domStorageEnabled = true
       wv.addJavascriptInterface(activity.Native(), "FliwheelNative")
@@ -183,7 +231,13 @@ class MainActivity : TauriActivity() {
     )
   }
 
-  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean = padKey(event) || super.dispatchKeyEvent(event)
+
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+    padMotion(event) || super.dispatchGenericMotionEvent(event)
+
+  /** A controller button: hand it to the page. True when it was one. */
+  fun padKey(event: KeyEvent): Boolean {
     val bit = bitFor(event.keyCode)
     if (bit >= 0 && isPad(event.source)) {
       when (event.action) {
@@ -193,10 +247,11 @@ class MainActivity : TauriActivity() {
       push()
       return true
     }
-    return super.dispatchKeyEvent(event)
+    return false
   }
 
-  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+  /** A controller stick, hat or trigger: hand it to the page. True when it was one. */
+  fun padMotion(event: MotionEvent): Boolean {
     if (event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
       event.action == MotionEvent.ACTION_MOVE
     ) {
@@ -214,6 +269,6 @@ class MainActivity : TauriActivity() {
       push()
       return true
     }
-    return super.dispatchGenericMotionEvent(event)
+    return false
   }
 }
