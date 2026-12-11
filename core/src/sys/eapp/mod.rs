@@ -2701,7 +2701,7 @@ impl Eapp {
         // retail renderer on 2026-12-08: live GL drew their text and tutorial
         // panels upside down and left out background layers, and the game
         // state follows the same trajectory under both.
-        !matches!(self.metadata.title.as_str(), "66666" | "AAAAA" | "12345")
+        !matches!(self.metadata.title.as_str(), "AAAAA" | "12345")
     }
 
     #[allow(dead_code)]
@@ -13180,7 +13180,9 @@ impl Eapp {
     }
 
     fn maybe_patch_guest_state(&mut self, pc: u32) {
-        if self.metadata.title != "66666" {
+        // Only the legacy live-GL path needs the placeholder resources; the
+        // retail I/O path loads the real ones before they are read.
+        if self.metadata.title != "66666" || self.retail_async_enabled() {
             return;
         }
         if !(0x18013d4c..=0x18014020).contains(&pc) {

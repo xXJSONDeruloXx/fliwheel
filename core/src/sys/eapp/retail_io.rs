@@ -137,7 +137,7 @@ impl Eapp {
         // everything else (including unseen FairPlay titles) is RetailOS-faithful.
         !matches!(
             self.metadata.title.as_str(),
-            "66666" | "AAAAA" | "14004" | "55555" | "44444" | "99999" | "12345" | "33333"
+            "AAAAA" | "14004" | "55555" | "44444" | "99999" | "12345" | "33333"
         )
     }
 
