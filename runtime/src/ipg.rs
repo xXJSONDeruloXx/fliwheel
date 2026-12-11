@@ -17,6 +17,9 @@ pub fn is_ipg(path: &Path) -> bool {
 }
 
 fn cache_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("FLIWHEEL_CACHE_DIR") {
+        return PathBuf::from(dir).join("ipg");
+    }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))

@@ -81,12 +81,64 @@
   #skin { right: 12px; }
   #mode { right: 58px; display: none; }
   #mode.touch { background: rgba(59,130,246,.55); border-color: rgba(147,197,253,.6); }
+  .pill { cursor: pointer; }
+
+  /* App mode: no in-screen game list; housing options. */
+  body.app #menu { display: none; }
+  /* Screen only: the game fills the window at the largest whole-number scale that fits. */
+  body.screen #ipod { background: none; box-shadow: none; width: auto; aspect-ratio: auto; }
+  body.screen #bezel { position: static; padding: 0; background: #000; border-radius: 0; box-shadow: none;
+    width: var(--sw, 640px); }
+  body.screen #screen { border-radius: 0; }
+  body.screen #glare { display: none; }
+  body.screen #wheel { display: none; }
+  body.screen.showwheel #wheel { display: block; position: fixed; left: auto; right: 24px; top: auto; bottom: 24px;
+    transform: none; width: min(30vh, 220px); opacity: .85; }
+  /* Landscape on a phone or handheld: screen left, wheel right. */
+  body.land #ipod { width: 96vw; height: 92vh; aspect-ratio: auto; border-radius: 4vh; }
+  body.land #bezel { left: 3vh; top: 3vh; bottom: 3vh; right: auto; height: calc(100% - 6vh); aspect-ratio: 4 / 3; padding: 1.2vh; }
+  body.land #screen { height: 100%; width: auto; }
+  body.land #wheel { left: auto; right: 4vh; top: 50%; transform: translateY(-50%); width: auto; height: min(78vh, calc(96vw - (92vh - 6vh) * 4 / 3 - 10vh)); }
+  body.land .lbl { font-size: 2.6vh; }
+  body.land .lbl svg { width: 4.2vh; }
+  body.land.lefty #bezel { left: auto; right: 3vh; }
+  body.land.lefty #wheel { right: auto; left: 4vh; }
+
+  /* Pause menu. */
+  #pause { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
+    background: rgba(10,11,13,.72); backdrop-filter: blur(4px); }
+  #pause.on { display: flex; }
+  #pause .box { background: #1d2025; color: #eef1f4; border-radius: 16px; padding: 18px; width: min(86vw, 340px);
+    box-shadow: 0 20px 60px rgba(0,0,0,.5); font-size: 16px; }
+  #pause h2 { margin: 2px 6px 12px; font-size: 20px; font-weight: 650; }
+  #pause button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: #2a2e35;
+    border: 0; border-radius: 10px; padding: 12px 14px; margin: 6px 0; min-height: 46px; cursor: pointer; }
+  #pause button:focus-visible, #pause button.f { outline: 2px solid #e8251a; outline-offset: 1px; background: #353a42; }
+  #pause small { color: #9aa5b1; float: right; }
+  /* Dual-screen handhelds: the wheel alone on the second screen. */
+  body.wheelonly #ipod { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+  body.wheelonly #bezel, body.wheelonly #skin { display: none; }
+  body.wheelonly #wheel { top: 50%; width: min(86vh, 86vw); }
+  body.wheelonly .lbl { font-size: min(5vh, 5vw); }
+  body.wheelonly .lbl svg { width: min(8vh, 8vw); }
+  body.dual #wheel { display: none !important; }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 11; background: rgba(20,22,26,.9);
+    color: #eef1f4; padding: 9px 16px; border-radius: 999px; font-size: 14px; display: none; }
 </style>
 </head>
 <body>
 <div class="pill" id="back">◀ Games</div>
 <div class="pill" id="skin">◐</div>
 <div class="pill" id="mode">Wheel: Press</div>
+<div id="pause" role="dialog" aria-label="Paused"><div class="box">
+  <h2 id="ptitle">Paused</h2>
+  <button id="p-resume">Resume <small>Esc · Start</small></button>
+  <button id="p-wheel">Wheel: Press</button>
+  <button id="p-housing">Housing: White</button>
+  <button id="p-restart">Restart game</button>
+  <button id="p-quit">Quit to library</button>
+</div></div>
+<div id="toast"></div>
 <div id="wrap">
   <div id="ipod">
     <div id="bezel"><div id="screen">
@@ -120,22 +172,82 @@ let games = [], sel = 0, plat = {}, mode = "menu", ws = null, wsPort = 0, curren
 // buttons. "touch": the finger's position on the ring is reported for as long
 // as it rests there, like a real wheel being touched, and the labels are not
 // buttons (Phase, Bejeweled 1.0, Tetris 1.0 read the wheel this way).
-const TOUCH_GAMES = new Set(["66666", "55555", "1D000", "1B200"]);
+// The server says which mode each game starts in (the game database, or the
+// player's choice in the app). On a phone a local choice overrides it.
+const APP = location.pathname === "/play";
+const QS = new URLSearchParams(location.search);
+// On a dual-screen handheld the app shows this page twice: the game on the main
+// screen, and with ?wheelonly=1 just the wheel on the second one.
+const WHEELONLY = QS.get("wheelonly") === "1";
+const NATIVE = window.FliwheelNative;
+let settings = { keys: null, turn_step: 2, housing: "white" };
 function touchMode() {
   if (!current) return false;
-  const saved = localStorage["wheel:" + current.id];
-  return saved ? saved === "touch" : TOUCH_GAMES.has(current.id);
+  const saved = !APP && localStorage["wheel:" + current.id];
+  return saved ? saved === "touch" : current.wheel === "touch";
 }
 function showMode() {
-  const m = $("mode"), t = touchMode();
-  m.textContent = t ? "Wheel: Touch" : "Wheel: Press";
+  const m = $("mode"), t = touchMode(), label = t ? "Wheel: Touch" : "Wheel: Press";
+  m.textContent = label; $("p-wheel").textContent = label;
   m.classList.toggle("touch", t);
 }
-$("mode").addEventListener("click", () => {
+function toggleWheelMode() {
   if (!current) return;
-  localStorage["wheel:" + current.id] = touchMode() ? "press" : "touch";
-  showMode();
-});
+  const next = touchMode() ? "press" : "touch";
+  if (APP) { current.wheel = next; fetch("/api/game-settings", { method: "POST", body: JSON.stringify({ id: current.id, wheel: next }) }); }
+  else localStorage["wheel:" + current.id] = next;
+  showMode(); toast(next === "touch" ? "Wheel: Touch (finger position)" : "Wheel: Press (buttons and scrolling)");
+}
+$("mode").addEventListener("click", toggleWheelMode);
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = "none", 1800); }
+
+// ---------- housing ----------
+const HOUSINGS = ["white", "black", "screen"];
+function applyHousing() {
+  const h = settings.housing || "white";
+  $("ipod").classList.toggle("black", h === "black");
+  document.body.classList.toggle("screen", !WHEELONLY && (h === "screen" || document.body.classList.contains("dual")));
+  $("p-housing").textContent = "Housing: " + h[0].toUpperCase() + h.slice(1);
+  layout();
+}
+function cycleHousing() {
+  settings.housing = HOUSINGS[(HOUSINGS.indexOf(settings.housing) + 1) % HOUSINGS.length];
+  if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify({ housing: settings.housing }) });
+  else localStorage.skin = settings.housing;
+  applyHousing();
+}
+function layout() {
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  const land = !WHEELONLY && innerWidth > innerHeight * 1.15 && (coarse || innerHeight < 520);
+  document.body.classList.toggle("land", land && !document.body.classList.contains("screen"));
+  document.body.classList.toggle("lefty", localStorage.lefty === "1");
+  if (document.body.classList.contains("screen")) {
+    const s = Math.max(1, Math.floor(Math.min(innerWidth / 320, innerHeight / 240)));
+    const fit = Math.min(innerWidth / 320, innerHeight / 240);
+    // Whole-number scale when it fills most of the window, else fill it.
+    const scale = s / fit > 0.8 ? s : fit;
+    document.documentElement.style.setProperty("--sw", Math.floor(320 * scale) + "px");
+    document.body.classList.toggle("showwheel", coarse && !document.body.classList.contains("dual"));
+  }
+  if (typeof drawMenu === "function" && !APP) drawMenu();
+}
+addEventListener("resize", layout);
+
+// ---------- pause menu ----------
+let pauseFocus = 0;
+const pauseButtons = () => [...document.querySelectorAll("#pause button")];
+function setPaused(on) {
+  if (!APP || mode !== "game") return;
+  $("pause").classList.toggle("on", on);
+  if (on) { pauseFocus = 0; focusPause(); releaseAll(); }
+}
+function paused() { return $("pause").classList.contains("on"); }
+function focusPause() { pauseButtons().forEach((b, i) => b.classList.toggle("f", i === pauseFocus)); pauseButtons()[pauseFocus].focus(); }
+$("p-resume").addEventListener("click", () => setPaused(false));
+$("p-wheel").addEventListener("click", toggleWheelMode);
+$("p-housing").addEventListener("click", cycleHousing);
+$("p-restart").addEventListener("click", async () => { setPaused(false); await launch(true); });
+$("p-quit").addEventListener("click", () => exitGame());
 
 // ---------- audio ----------
 let actx = null;
@@ -198,7 +310,27 @@ function onAudio(m) {
 async function loadGames() {
   const r = await (await fetch("/api/games")).json();
   games = r.games; wsPort = r.ws;
-  games.forEach((g) => plat[g.id] = plat[g.id] || g.p[0]);
+  games.forEach((g) => plat[g.id] = plat[g.id] || g.model || g.p[0]);
+  if (APP) {
+    // The app's library chose the game: start it straight away.
+    document.body.classList.add("app");
+    try { Object.assign(settings, await (await fetch("/api/settings")).json()); } catch (e) {}
+    applyHousing();
+    const i = games.findIndex((g) => g.id === QS.get("id"));
+    if (i < 0) { location.href = "/"; return; }
+    sel = i; if (QS.get("p")) plat[games[i].id] = +QS.get("p");
+    if (WHEELONLY) {
+      // The game already runs on the other screen: only send input.
+      document.body.classList.add("wheelonly");
+      enterGame(games[i]);
+      return;
+    }
+    $("back").textContent = "◀ Library";
+    launch();
+    return;
+  }
+  settings.housing = HOUSINGS.includes(localStorage.skin) ? localStorage.skin : (localStorage.skin === "b" ? "black" : "white");
+  applyHousing();
   const rows = $("rows"); rows.innerHTML = "";
   games.forEach((g, i) => {
     const d = document.createElement("div");
@@ -239,33 +371,54 @@ function menuMove(n) { sel = Math.max(0, Math.min(games.length - 1, sel + n)); d
 function menuToggle() { const g = games[sel]; if (g && g.p.length > 1) { plat[g.id] = plat[g.id] === 1 ? 2 : 1; drawMenu(); } }
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "flex" : "none"; }
 
-async function launch() {
+async function launch(restart) {
   const g = games[sel]; if (!g) return;
   unlockAudio();
+  if (APP) { $("menu").style.display = "flex"; }
   showMsg(`Loading ${g.title}…`);
+  if (restart) onAudio({ a: "stop" });
   const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id] }) });
   const j = await r.json();
-  if (!j.ok) { showMsg(`Could not start: ${j.error}`); setTimeout(() => showMsg(""), 2500); return; }
+  if (!j.ok) {
+    showMsg(`Could not start: ${j.error}`);
+    if (APP) setTimeout(() => exitGame(), 4000); else setTimeout(() => showMsg(""), 2500);
+    return;
+  }
   showMsg("");
+  if (APP) $("menu").style.display = "none";
+  if (restart && ws) return;
   enterGame(g);
 }
 function enterGame(g) {
   current = g;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode();
+  if (APP) { $("back").textContent = "❚❚ Menu"; $("ptitle").textContent = g.title; }
+  if (APP && !WHEELONLY && NATIVE && settings.dual !== "off" && NATIVE.hasSecondDisplay()) {
+    document.body.classList.add("dual", "screen");
+    NATIVE.showWheel(`${location.origin}/play?wheelonly=1&id=${encodeURIComponent(g.id)}`);
+    layout();
+  }
   connect();
 }
 async function exitGame() {
   mode = "menu"; current = null;
-  $("menu").style.display = "flex"; $("back").style.display = "none"; $("mode").style.display = "none";
-  music.pause();
+  $("pause").classList.remove("on");
+  $("back").style.display = "none"; $("mode").style.display = "none";
+  onAudio({ a: "stop" });
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  if (NATIVE && document.body.classList.contains("dual")) NATIVE.hideWheel();
   await fetch("/api/stop", { method: "POST" });
+  if (APP) {
+    // Back to the library: the app page holds this one in a frame.
+    if (parent !== window) parent.postMessage({ fliwheel: "quit" }, "*"); else location.href = "/";
+    return;
+  }
+  $("menu").style.display = "flex";
   drawMenu();
 }
-$("back").addEventListener("click", exitGame);
-$("skin").addEventListener("click", () => { $("ipod").classList.toggle("black"); localStorage.skin = $("ipod").classList.contains("black") ? "b" : "w"; });
-if (localStorage.skin === "b") $("ipod").classList.add("black");
+$("back").addEventListener("click", () => WHEELONLY ? NATIVE && NATIVE.pause() : APP ? setPaused(!paused()) : exitGame());
+$("skin").addEventListener("click", cycleHousing);
 
 // ---------- stream ----------
 let decoding = false, pendingFrame = null;
@@ -273,6 +426,7 @@ function connect() {
   ws = new WebSocket(`ws://${location.hostname}:${wsPort}/`);
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => {
+    if (WHEELONLY) return;
     if (typeof e.data === "string") { try { onAudio(JSON.parse(e.data)); } catch (x) {} return; }
     pendingFrame = e.data; if (!decoding) decodeNext();
   };
@@ -372,26 +526,154 @@ wheel.addEventListener("pointercancel", endFinger);
 center.addEventListener("pointerdown", (e) => {
   e.stopPropagation(); e.preventDefault(); unlockAudio();
   center.setPointerCapture(e.pointerId); center.classList.add("down");
-  if (mode === "game") send({ k: "action", d: true }); else launch();
+  if (mode === "game") hold("action", true); else launch();
 });
-const centerUp = () => { center.classList.remove("down"); if (mode === "game") send({ k: "action", d: false }); };
+const centerUp = () => { center.classList.remove("down"); if (mode === "game") hold("action", false); };
 center.addEventListener("pointerup", centerUp);
 center.addEventListener("pointercancel", centerUp);
 
-// Keyboard for testing on a computer.
-const KEYS = { Enter: "action", " ": "action", Escape: "menu", m: "menu", ArrowLeft: "left", ArrowRight: "right", p: "play", ArrowDown: "play", ArrowUp: "up" };
+// ---------- keyboard ----------
+// Bindings come from the app's settings: wheel input -> KeyboardEvent.key values.
+const DEFAULT_KEYS = { action: ["Enter", " "], menu: ["Backspace", "m", "ArrowUp"], left: ["ArrowLeft"], right: ["ArrowRight"],
+  play: ["ArrowDown", "p"], turn_back: ["q", "["], turn_fwd: ["e", "]"], pause: ["Escape"] };
+function bindingFor(key) {
+  const k = key.length === 1 ? key.toLowerCase() : key;
+  const map = settings.keys || DEFAULT_KEYS;
+  for (const name in map) if (map[name].some((v) => (v.length === 1 ? v.toLowerCase() : v) === k)) return name;
+  return null;
+}
+// A game reads its buttons once a frame, so a press shorter than about three
+// frames (a quick key tap) could fall between two reads: hold every press at
+// least that long.
+const held = new Map(), MIN_HOLD = 100;
+function hold(name, down) {
+  if (down === held.has(name)) return;
+  if (down) {
+    held.set(name, performance.now());
+    send({ k: name, d: true });
+    wheel.classList.toggle("pressed-" + (CLASS[name] || "none"), true);
+    return;
+  }
+  const left = MIN_HOLD - (performance.now() - held.get(name));
+  held.delete(name);
+  const up = () => { if (!held.has(name)) { send({ k: name, d: false }); wheel.classList.toggle("pressed-" + (CLASS[name] || "none"), false); } };
+  if (left > 0) setTimeout(up, left); else up();
+}
+function releaseAll() { for (const n of [...held.keys()]) hold(n, false); }
+function turn(dir) { send({ w: dir * (settings.turn_step || 2) }); }
+function pauseNav(name) {
+  const n = pauseButtons().length;
+  if (name === "play" || name === "turn_fwd") { pauseFocus = (pauseFocus + 1) % n; focusPause(); }
+  else if (name === "menu_up" || name === "turn_back") { pauseFocus = (pauseFocus + n - 1) % n; focusPause(); }
+  else if (name === "action") pauseButtons()[pauseFocus].click();
+  else if (name === "pause" || name === "menu") setPaused(false);
+}
 addEventListener("keydown", (e) => {
-  if (e.repeat) return;
+  if (e.repeat) { if (bindingFor(e.key)) e.preventDefault(); return; }
+  unlockAudio();
   if (mode === "menu") {
     if (e.key === "ArrowDown") menuMove(1); else if (e.key === "ArrowUp") menuMove(-1);
     else if (e.key === "Enter") launch(); else if (e.key === "ArrowLeft" || e.key === "ArrowRight") menuToggle();
     return;
   }
-  if (e.key === "[" || e.key === "]") { send({ w: e.key === "]" ? 2 : -2 }); return; }
-  if (KEYS[e.key]) send({ k: KEYS[e.key], d: true });
+  const name = bindingFor(e.key);
+  if (!name) return;
+  e.preventDefault();
+  if (paused()) { pauseNav(e.key === "ArrowUp" ? "menu_up" : name); return; }
+  if (name === "pause") { if (APP) setPaused(true); else hold("menu", true); return; }
+  if (name === "turn_back" || name === "turn_fwd") { turn(name === "turn_fwd" ? 1 : -1); return; }
+  hold(name, true);
 });
-addEventListener("keyup", (e) => { if (mode === "game" && KEYS[e.key]) send({ k: KEYS[e.key], d: false }); });
-addEventListener("resize", drawMenu);
+addEventListener("keyup", (e) => {
+  if (mode !== "game") return;
+  const name = bindingFor(e.key);
+  if (name === "pause" && !APP) hold("menu", false);
+  else if (name && CLASS[name] !== undefined || name === "action") hold(name, false);
+});
+addEventListener("blur", releaseAll);
+
+// ---------- gamepad ----------
+// Standard mapping: A select, B menu, D-pad the four wheel buttons, LB/RB turn the wheel,
+// the right stick turns it by circling (Press mode) or rests a finger at its angle (Touch
+// mode), Start pauses. The left stick doubles as the D-pad.
+const PAD = { 0: "action", 1: "menu", 12: "menu", 13: "play", 14: "left", 15: "right" };
+let padPrev = {}, padAng = null, padTouchAt = 0, padRepeat = {};
+// The Android app hands the controller over natively (the top page keeps its state),
+// since a webview may not offer the Gamepad API.
+// Each button keeps a count of its presses, so a tap shorter than one poll still counts
+// once for every page that reads it.
+window.__fwPad = window.__fwPad || ((b, a) => {
+  const s = window.__fwPadState || (window.__fwPadState = { b: 0, a, downs: new Array(16).fill(0) });
+  for (let i = 0; i < 16; i++) if ((b & (1 << i)) && !(s.b & (1 << i))) s.downs[i]++;
+  s.b = b; s.a = a;
+});
+const padSeen = new Array(16).fill(0);
+function allPads() {
+  let s = null;
+  try { s = window.top.__fwPadState; } catch (e) {}
+  if (s) {
+    const buttons = Array.from({ length: 16 }, (_, i) => {
+      const tapped = s.downs[i] !== padSeen[i];
+      padSeen[i] = s.downs[i];
+      return { pressed: !!(s.b & (1 << i)) || tapped };
+    });
+    return [{ id: "Built-in controller", axes: s.a, buttons }];
+  }
+  return navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+}
+function padLoop() {
+  const pads = allPads();
+  const now = performance.now();
+  const pressed = {};
+  for (const gp of pads) {
+    gp.buttons.forEach((b, i) => { if (b.pressed) pressed[i] = true; });
+    const [lx = 0, ly = 0, rx = 0, ry = 0] = gp.axes;
+    if (lx < -0.6) pressed[14] = true; if (lx > 0.6) pressed[15] = true;
+    if (ly < -0.6) pressed[12] = true; if (ly > 0.6) pressed[13] = true;
+    const mag = Math.hypot(rx, ry);
+    if (mode === "game" && !paused()) {
+      if (mag > 0.6) {
+        const ang = Math.atan2(ry, rx) * 180 / Math.PI;
+        if (touchMode()) {
+          if (now - padTouchAt > 60) { send({ t: touchPos(ang) }); padTouchAt = now; }
+        } else if (padAng !== null) {
+          let d = ang - padAng; if (d > 180) d -= 360; if (d < -180) d += 360;
+          if (Math.abs(d) > 0.5) send({ w: d / 7.5 });
+        }
+        padAng = ang;
+      } else padAng = null;
+    }
+  }
+  const edge = (i) => pressed[i] && !padPrev[i];
+  if (Object.keys(pressed).length || Object.keys(padPrev).length) unlockAudio();
+  if (mode === "game") {
+    if (edge(9)) { if (paused()) setPaused(false); else setPaused(true); }
+    if (paused()) {
+      if (edge(13) || edge(15)) pauseNav("play");
+      if (edge(12) || edge(14)) pauseNav("menu_up");
+      if (edge(0)) pauseNav("action");
+      if (edge(1)) setPaused(false);
+    } else {
+      for (const i in PAD) {
+        const want = !!pressed[i];
+        const other = Object.keys(PAD).some((j) => j !== i && PAD[j] === PAD[i] && pressed[j]);
+        if (want !== !!padPrev[i] && !other) hold(PAD[i], want);
+      }
+      for (const [i, dir] of [[4, -1], [5, 1], [6, -1], [7, 1]]) {
+        if (edge(i)) { turn(dir); padRepeat[i] = now + 300; }
+        else if (pressed[i] && now > (padRepeat[i] || 0)) { turn(dir); padRepeat[i] = now + 90; }
+      }
+    }
+  } else if (!APP) {
+    if (edge(13)) menuMove(1); if (edge(12)) menuMove(-1);
+    if (edge(14) || edge(15)) menuToggle(); if (edge(0)) launch();
+  }
+  padPrev = pressed;
+  requestAnimationFrame(padLoop);
+}
+addEventListener("gamepadconnected", () => toast("Controller connected"));
+requestAnimationFrame(padLoop);
+addEventListener("message", (e) => { if (e.data && e.data.fliwheel === "pause") setPaused(true); });
 // iOS Safari ignores user-scalable=no: stop double-tap zoom on every
 // control by cancelling the touches themselves (pointer events still
 // arrive), and on the rest of the page by cancelling a second quick tap.
@@ -412,6 +694,10 @@ document.addEventListener("touchend", (e) => {
   lastTouchEnd = now;
 }, { passive: false });
 document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+// Right-click or a two-finger tap on the screen opens the pause menu in the app.
+$("screen").addEventListener("contextmenu", (e) => { e.preventDefault(); if (APP) setPaused(true); });
+$("screen").addEventListener("touchstart", (e) => { if (APP && e.touches.length >= 2) setPaused(true); }, { passive: true });
+layout();
 loadGames();
 </script>
 </body>

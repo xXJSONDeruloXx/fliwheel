@@ -1,5 +1,6 @@
 [workspace]
-members = ["core", "desktop"]
+members = ["core", "desktop", "runtime", "app/src-tauri"]
+resolver = "2"
 exclude = ["vendor/armv4t_emu"]
 
 [profile.release]

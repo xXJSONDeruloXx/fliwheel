@@ -1,0 +1,105 @@
+//! The player's settings: `settings.json` in the data folder.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct GameSettings {
+    /// 1 = 5G, 2 = nano.
+    pub model: Option<u32>,
+    /// "press" or "touch".
+    pub wheel: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// Folders scanned for game bundles and `.ipg` packages.
+    pub folders: Vec<String>,
+    pub setup_done: bool,
+    /// Also serve the page to phones on the local network (applies at the next start).
+    pub lan: bool,
+    /// "white", "black" or "screen".
+    pub housing: String,
+    /// Dual-screen handhelds: "auto" puts the wheel on the second screen, "off" keeps
+    /// everything on one.
+    pub dual: String,
+    /// Keyboard bindings: wheel input name -> `KeyboardEvent.key` values.
+    pub keys: HashMap<String, Vec<String>>,
+    /// Wheel turn per gamepad shoulder press or keyboard turn key.
+    pub turn_step: f32,
+    pub games: HashMap<String, GameSettings>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            folders: Vec::new(),
+            setup_done: false,
+            lan: false,
+            housing: "white".into(),
+            dual: "auto".into(),
+            keys: default_keys(),
+            turn_step: 2.0,
+            games: HashMap::new(),
+        }
+    }
+}
+
+pub fn default_keys() -> HashMap<String, Vec<String>> {
+    let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    [
+        ("action", k(&["Enter", " "])),
+        ("menu", k(&["Backspace", "m", "ArrowUp"])),
+        ("left", k(&["ArrowLeft"])),
+        ("right", k(&["ArrowRight"])),
+        ("play", k(&["ArrowDown", "p"])),
+        ("turn_back", k(&["q", "["])),
+        ("turn_fwd", k(&["e", "]"])),
+        ("pause", k(&["Escape"])),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b))
+    .collect()
+}
+
+pub fn path(data_dir: &Path) -> PathBuf {
+    data_dir.join("settings.json")
+}
+
+pub fn load(data_dir: &Path) -> Settings {
+    std::fs::read_to_string(path(data_dir))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(data_dir: &Path, s: &Settings) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    let tmp = data_dir.join("settings.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(s)?)?;
+    std::fs::rename(tmp, path(data_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_tolerate_missing_fields() {
+        let dir = std::env::temp_dir().join(format!("fliwheel-cfg-{}", std::process::id()));
+        let mut s = Settings::default();
+        s.folders.push("C:/games".into());
+        s.games.insert("15010".into(), GameSettings { model: Some(2), wheel: None });
+        save(&dir, &s).unwrap();
+        assert_eq!(load(&dir), s);
+        std::fs::write(path(&dir), r#"{"lan": true}"#).unwrap();
+        let partial = load(&dir);
+        assert!(partial.lan);
+        assert_eq!(partial.housing, "white");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

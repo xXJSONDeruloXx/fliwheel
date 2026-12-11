@@ -1,0 +1,265 @@
+# fliwheel game database: one table per title id.
+# status: tested result per model; a model left out has no build or is untested.
+# wheel: "press" (buttons and scrolling) or "touch" (finger position on the wheel).
+# gl = "live": the title needs the live GL renderer.
+
+["11002"]
+title = "iQuiz"
+status = { g5 = "playable" }
+
+["11070"]
+title = "SAT Prep Reading 2008"
+status = { g5 = "playable", nano = "playable" }
+
+["11071"]
+title = "SAT Prep Writing 2008"
+status = { g5 = "playable", nano = "playable" }
+
+["11072"]
+title = "SAT Prep Mathematics 2008"
+status = { g5 = "playable", nano = "playable" }
+
+["11800"]
+title = "Reversi"
+status = { g5 = "playable", nano = "playable" }
+
+["11802"]
+title = "Chinese Checkers"
+status = { g5 = "playable", nano = "playable" }
+
+["12100"]
+title = "Bejeweled 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["55555"]
+title = "Bejeweled 1.0"
+status = { g5 = "playable" }
+wheel = "touch"
+
+["12102"]
+title = "Zuma 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["44444"]
+title = "Zuma 1.0"
+status = { g5 = "playable" }
+
+["12345"]
+title = "Vortex"
+status = { g5 = "playable" }
+gl = "live"
+
+["12346"]
+title = "Vortex Demo"
+status = { g5 = "playable" }
+gl = "live"
+
+["13100"]
+title = "Cubis 2"
+status = { g5 = "playable", nano = "playable" }
+
+["14003"]
+title = "Pole Position Remix"
+status = { g5 = "playable", nano = "playable" }
+
+["14005"]
+title = "Ms. PAC-MAN Demo"
+status = { g5 = "playable" }
+
+["14024"]
+title = "Ms. PAC-MAN 1.2"
+status = { g5 = "playable", nano = "playable" }
+
+["14020"]
+title = "PAC-MAN 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["AAAAA"]
+title = "PAC-MAN 1.0"
+status = { g5 = "playable" }
+gl = "live"
+
+["14006"]
+title = "Star Trigon"
+status = { g5 = "playable", nano = "playable" }
+
+["15012"]
+title = "Scrabble"
+status = { g5 = "playable", nano = "playable" }
+
+["15014"]
+title = "Yahtzee"
+status = { g5 = "playable", nano = "playable" }
+
+["15032"]
+title = "The Sims Bowling"
+status = { g5 = "playable", nano = "playable" }
+
+["15035"]
+title = "The Sims Pool"
+status = { g5 = "playable", nano = "playable" }
+
+["15040"]
+title = "Monopoly"
+status = { g5 = "playable", nano = "playable" }
+
+["15042"]
+title = "Trivial Pursuit"
+status = { g5 = "playable", nano = "playable" }
+
+["1B200"]
+title = "LOST"
+status = { g5 = "playable" }
+wheel = "touch"
+
+["1C300"]
+title = "musika"
+status = { g5 = "playable" }
+
+["1D000"]
+title = "Phase"
+status = { g5 = "playable", nano = "playable" }
+wheel = "touch"
+
+["20000"]
+title = "Bomberman"
+status = { g5 = "playable", nano = "playable" }
+
+["20002"]
+title = "Lode Runner"
+status = { g5 = "playable", nano = "playable" }
+
+["21000"]
+title = "Brain Challenge"
+status = { g5 = "playable", nano = "playable" }
+
+["21006"]
+title = "Naval Battle"
+status = { g5 = "playable", nano = "playable" }
+
+["21008"]
+title = "Bubble Bash"
+status = { g5 = "playable", nano = "playable" }
+
+["22010"]
+title = "Mystery Mansion Pinball"
+status = { g5 = "playable", nano = "playable" }
+
+["22014"]
+title = "CSI Miami"
+status = { g5 = "playable", nano = "playable" }
+
+["22020"]
+title = "Asphalt 4"
+status = { g5 = "playable", nano = "playable" }
+
+["22022"]
+title = "Wonder Blocks"
+status = { g5 = "playable", nano = "playable" }
+
+["23000"]
+title = "Chalkboard Sports Baseball"
+status = { g5 = "playable", nano = "playable" }
+
+["24000"]
+title = "SONG SUMMONER"
+status = { g5 = "playable", nano = "playable" }
+
+["24002"]
+title = "CRYSTAL DEFENDERS"
+status = { g5 = "playable", nano = "playable" }
+
+["15038"]
+title = "Tiger Woods PGA TOUR"
+status = { g5 = "playable", nano = "playable" }
+
+["25000"]
+title = "Slyder Adventures"
+status = { g5 = "playable", nano = "playable" }
+
+["25002"]
+title = "Cake Mania 3"
+status = { g5 = "playable", nano = "playable" }
+
+["33333"]
+title = "Texas Hold'em 1.0"
+status = { g5 = "playable" }
+
+["33353"]
+title = "Texas Hold'em 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["50514"]
+title = "Royal Solitaire"
+status = { g5 = "playable" }
+
+["50533"]
+title = "Sudoku"
+status = { g5 = "playable", nano = "playable" }
+
+["66686"]
+title = "Tetris 1.2"
+status = { g5 = "playable", nano = "playable" }
+
+["77777"]
+title = "Mahjong 1.0"
+status = { g5 = "playable" }
+
+["88888"]
+title = "Mini Golf 1.0"
+status = { g5 = "playable" }
+
+["14008"]
+title = "Tamagotchi Round the World"
+status = { g5 = "playable", nano = "playable" }
+
+["66666"]
+title = "Tetris 1.0"
+status = { g5 = "playable" }
+wheel = "touch"
+gl = "live"
+
+["77770"]
+title = "Mahjong 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["88908"]
+title = "Mini Golf 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["22000"]
+title = "Pirates of the Caribbean"
+status = { g5 = "playable", nano = "playable" }
+
+["15010"]
+title = "Spore Origins"
+status = { g5 = "playable", nano = "playable" }
+note = "The nano build draws everything in software and runs at about 7 frames a second."
+
+["12104"]
+title = "Peggle 1.1"
+status = { g5 = "playable", nano = "playable" }
+
+["15036"]
+title = "The Sims DJ"
+status = { g5 = "playable", nano = "playable" }
+
+["18000"]
+title = "Sonic The Hedgehog"
+status = { g5 = "playable", nano = "playable" }
+
+["21002"]
+title = "Chess and Backgammon Classics"
+status = { g5 = "playable", nano = "playable" }
+
+["21004"]
+title = "Block Breaker Deluxe"
+status = { g5 = "playable", nano = "playable" }
+
+["22012"]
+title = "UNO"
+status = { g5 = "playable", nano = "playable" }
+
+["22018"]
+title = "Real Soccer 2009"
+status = { g5 = "playable", nano = "playable" }

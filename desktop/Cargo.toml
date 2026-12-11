@@ -10,6 +10,7 @@ default = ["minifb"]
 
 [dependencies]
 fliwheel-core = { path = "../core/" }
+fliwheel-runtime = { path = "../runtime/" }
 
 log = "0.4"
 pretty_env_logger = "0.3"
@@ -17,9 +18,3 @@ structopt = "0.3"
 
 minifb = { version =  "0.23", optional = true }
 rodio = { version = "0.17", features = ["symphonia-aac", "symphonia-isomp4"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
-# fliwheel-web: the LAN player for phones.
-tiny_http = "0.12"
-tungstenite = "0.24"
-flate2 = "1"
-serde_json = "1"

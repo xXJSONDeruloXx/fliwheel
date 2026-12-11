@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>fliwheel</title>
+<style>
+:root { color-scheme: dark; --bg: #121417; --panel: #1b1e23; --panel2: #23272e; --line: #2e333b; --ink: #e9edf1;
+  --mute: #9aa5b1; --acc: #e8251a; --ok: #6fd08c; --warn: #ffb35c; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+h1 { font-size: 26px; margin: 0 0 4px; font-weight: 700; }
+h2 { font-size: 19px; margin: 22px 0 8px; font-weight: 650; }
+p { margin: 0 0 10px; max-width: 68ch; }
+.mute { color: var(--mute); }
+a { color: #8bb8ff; }
+
+nav { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 4px; }
+nav .brand { font-weight: 750; font-size: 20px; padding: 4px 10px 14px; letter-spacing: -.01em; display: flex; align-items: center; gap: 9px; }
+nav .brand i { width: 22px; height: 22px; border-radius: 50%; border: 5px solid var(--ink); display: inline-block; box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 9px var(--ink); }
+nav button { text-align: left; background: none; border: 0; border-radius: 9px; padding: 10px 12px; min-height: 42px; color: var(--mute); }
+nav button.on { background: var(--panel2); color: var(--ink); font-weight: 600; }
+nav button b { float: right; color: var(--acc); }
+nav .grow { flex: 1; }
+nav .ver { font-size: 12.5px; color: var(--mute); padding: 0 12px; }
+
+main { overflow: auto; height: 100%; padding: 18px clamp(14px, 3vw, 28px) 90px; }
+.view { display: none; } .view.on { display: block; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; position: sticky; top: -18px;
+  background: var(--bg); padding: 12px 0; z-index: 2; }
+.search { flex: 1 1 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; font-size: 16px; }
+.chip { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; min-height: 40px; }
+.chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-height: 44px; }
+.btn.p { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+.btn:disabled { opacity: .45; cursor: default; }
+
+.lib { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
+.games { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.g { background: none; border: 0; padding: 0; text-align: left; border-radius: 12px; }
+.g .art { aspect-ratio: 1; border-radius: 12px; background: var(--panel) center/cover no-repeat; display: block;
+  box-shadow: 0 8px 18px -10px rgba(0,0,0,.6); position: relative; }
+.g.sel .art { outline: 3px solid var(--acc); outline-offset: 3px; }
+.g.lock .art { filter: grayscale(1) brightness(.55); }
+.g b { display: block; font-weight: 600; font-size: 14px; margin-top: 8px; line-height: 1.25; }
+.tag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 6px; background: var(--panel2); color: var(--mute); margin: 4px 4px 0 0; }
+.tag.k { background: #4a1712; color: #ffb4a8; }
+.det { position: sticky; top: 64px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.det .art { aspect-ratio: 1; border-radius: 10px; background: #000 center/cover no-repeat; margin-bottom: 12px; }
+.det h3 { margin: 0; font-size: 19px; }
+.lab { font-size: 13px; color: var(--mute); margin: 12px 0 5px; }
+.seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.seg button { flex: 1; border: 0; background: none; border-radius: 8px; min-height: 38px; color: var(--mute); }
+.seg button.on { background: var(--ink); color: var(--bg); font-weight: 600; }
+.seg button:disabled { opacity: .35; cursor: default; }
+.play { width: 100%; margin-top: 16px; font-size: 17px; min-height: 50px; }
+.note { font-size: 13.5px; color: var(--warn); margin-top: 10px; }
+.empty { text-align: center; padding: 60px 16px; color: var(--mute); }
+.empty h2 { color: var(--ink); }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; max-width: 820px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.row:last-child { border-bottom: 0; }
+.row .grow { flex: 1 1 220px; overflow-wrap: anywhere; }
+.ok { color: var(--ok); } .warn { color: var(--warn); }
+textarea, input[type=text] { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 15px; }
+textarea { min-height: 90px; font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; }
+.binds { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+.key { display: inline-block; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; margin: 2px 4px 2px 0; font-size: 13.5px; }
+.listen { outline: 2px solid var(--acc); }
+.toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.toggle input { width: 22px; height: 22px; accent-color: var(--acc); }
+
+#wiz { position: fixed; inset: 0; background: rgba(8,9,11,.82); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+#wiz.on { display: flex; }
+#wiz .box { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; width: min(640px, 100%); max-height: 100%; overflow: auto; padding: 22px; }
+.steps { display: flex; gap: 6px; margin-bottom: 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.steps i.on { background: var(--acc); }
+.wbtns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
+
+#player { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; z-index: 30; display: none; background: #000; }
+#player.on { display: block; }
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #2a2e35; color: var(--ink);
+  padding: 10px 18px; border-radius: 999px; z-index: 40; display: none; box-shadow: 0 10px 30px rgba(0,0,0,.4); max-width: 90vw; }
+
+@media (max-width: 860px) {
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  nav { grid-row: 2; flex-direction: row; border-right: 0; border-top: 1px solid var(--line); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); justify-content: space-around; }
+  nav .brand, nav .grow, nav .ver { display: none; }
+  nav button { text-align: center; flex: 1; padding: 8px 4px; font-size: 14px; }
+  nav button b { float: none; margin-left: 4px; }
+  main { grid-row: 1; padding-bottom: 24px; }
+  .lib { grid-template-columns: minmax(0, 1fr); }
+  .det { position: fixed; left: 0; right: 0; bottom: 0; top: auto; border-radius: 18px 18px 0 0; z-index: 15; display: none;
+    max-height: 80vh; overflow: auto; padding-bottom: calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -20px 50px rgba(0,0,0,.5); }
+  .det.on { display: block; }
+  .det .art { width: 38%; float: left; margin-right: 14px; }
+  .det .close { display: block !important; }
+  .games { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
+}
+.det .close { display: none; float: right; background: none; border: 0; font-size: 22px; color: var(--mute); min-width: 44px; min-height: 44px; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand"><i></i>fliwheel</div>
+  <button id="n-library" class="on" data-v="library">Library</button>
+  <button id="n-keys" data-v="keys">Keys <b id="lockcount"></b></button>
+  <button id="n-controls" data-v="controls">Controls</button>
+  <button id="n-settings" data-v="settings">Settings</button>
+  <div class="grow"></div>
+  <div class="ver" id="ver"></div>
+</nav>
+<main>
+  <section class="view on" id="v-library">
+    <div class="tools">
+      <input class="search" id="q" type="search" placeholder="Search games" aria-label="Search games">
+      <button class="chip on" data-f="all">All</button>
+      <button class="chip" data-f="1">5G</button>
+      <button class="chip" data-f="2">nano</button>
+      <button class="chip" data-f="lock">Needs a key</button>
+    </div>
+    <div class="lib">
+      <div><div class="games" id="games"></div><div class="empty" id="empty" hidden>
+        <h2>No games yet</h2>
+        <p style="margin:0 auto 16px">Add the folder that holds your game bundles or .ipg files, or import them.</p>
+        <button class="btn p" id="e-add">Add a folder</button> <button class="btn" id="e-import">Import files</button>
+      </div></div>
+      <aside class="det" id="det"></aside>
+    </div>
+  </section>
+
+  <section class="view" id="v-keys">
+    <h1>Keys</h1>
+    <p class="mute">Games bought from the iTunes Store are encrypted for your account. fliwheel ships no keys: add your own and the games unlock. Plain (decrypted) bundles need none.</p>
+    <div class="card" id="keysum"></div>
+    <div class="card">
+      <h2 style="margin-top:0">Add keys</h2>
+      <p class="mute">Paste lines like <code>account &lt;user&gt; &lt;index&gt; &lt;key&gt;</code> or <code>content &lt;file&gt; &lt;key&gt; [&lt;iv&gt;]</code>, or choose a keys.txt.</p>
+      <textarea id="keytext" placeholder="account 1a2b3c4d 1 0123456789abcdef0123456789abcdef" spellcheck="false"></textarea>
+      <div class="wbtns"><button class="btn" id="keyfile">Choose keys.txt…</button><button class="btn p" id="keyadd">Add keys</button></div>
+    </div>
+  </section>
+
+  <section class="view" id="v-controls">
+    <h1>Controls</h1>
+    <p class="mute">Every input becomes the wheel's five buttons, a turn, or a finger resting on it. Games that read the finger's position (LOST, Bejeweled, Tetris 1.0) start in Touch mode.</p>
+    <div class="card">
+      <h2 style="margin-top:0">Keyboard</h2>
+      <p class="mute">Select a binding, then press the key to add. Backspace on a selected binding clears it.</p>
+      <div class="binds" id="binds"></div>
+      <div class="wbtns"><button class="btn" id="kreset">Reset to defaults</button></div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Gamepad</h2>
+      <div id="pads" class="mute">No controller seen yet: press a button on it.</div>
+      <div class="binds" style="margin-top:10px">
+        <span>Select</span><span><span class="key">A / Cross</span></span><span></span>
+        <span>Menu</span><span><span class="key">B / Circle</span><span class="key">D-pad up</span></span><span></span>
+        <span>Previous · Next</span><span><span class="key">D-pad left</span><span class="key">D-pad right</span></span><span></span>
+        <span>Play/Pause</span><span><span class="key">D-pad down</span></span><span></span>
+        <span>Turn the wheel</span><span><span class="key">LB / RB</span><span class="key">LT / RT</span><span class="key">right stick, circling</span></span><span></span>
+        <span>Finger on wheel</span><span><span class="key">right stick angle (Touch mode)</span></span><span></span>
+        <span>Pause menu</span><span><span class="key">Start / Options</span></span><span></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Wheel</h2>
+      <div class="row"><span class="grow">Turn per key press or shoulder button</span>
+        <div class="seg" id="turnstep" style="width:220px"><button data-v="1">Fine</button><button data-v="2">Normal</button><button data-v="4">Fast</button></div></div>
+      <div class="row"><span class="grow">On a phone in landscape, put the wheel on the left</span><label class="toggle"><input type="checkbox" id="lefty"></label></div>
+    </div>
+  </section>
+
+  <section class="view" id="v-settings">
+    <h1>Settings</h1>
+    <div class="card">
+      <h2 style="margin-top:0">Game folders</h2>
+      <div id="folders"></div>
+      <div class="row"><input type="text" id="folderpath" placeholder="Paste a folder path" class="grow" aria-label="Folder path"><button class="btn" id="folderadd">Add</button><button class="btn" id="folderpick">Choose…</button></div>
+      <div class="wbtns"><button class="btn" id="importbtn">Import files…</button><button class="btn" id="rescan">Rescan</button></div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Display</h2>
+      <div class="row"><span class="grow">Housing around the screen</span>
+        <div class="seg" id="housing" style="width:280px"><button data-v="white">White</button><button data-v="black">Black</button><button data-v="screen">Screen only</button></div></div>
+      <div class="row" id="dualrow" hidden><span class="grow">Second screen: show the wheel there and the game on this one</span>
+        <div class="seg" id="dual" style="width:200px"><button data-v="auto">On</button><button data-v="off">Off</button></div></div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Play on a phone</h2>
+      <p class="mute">Lets phones and tablets on your Wi-Fi play this library in their browser. Takes effect when fliwheel next starts.</p>
+      <label class="toggle"><input type="checkbox" id="lan"> Serve the library on the local network</label>
+      <p id="lanurl"></p>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">About</h2>
+      <div id="about" class="mute"></div>
+      <div class="wbtns"><button class="btn" id="rewiz">Run first-time setup again</button></div>
+    </div>
+  </section>
+</main>
+
+<div id="wiz" role="dialog" aria-label="Setup"><div class="box" id="wizbox"></div></div>
+<iframe id="player" allow="autoplay; gamepad; fullscreen" title="Game"></iframe>
+<input type="file" id="files" multiple accept=".ipg,.zip,.txt" hidden>
+<div id="toast"></div>
+
+<script>
+"use strict";
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = async (path, body) => {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", body: typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body) });
+  return r.json();
+};
+let games = [], settings = {}, info = {}, sel = null, filter = "all", query = "", wizStep = 0;
+
+function toast(t, ms = 2600) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = "none", ms); }
+
+// ---------- navigation ----------
+function show(v) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
+  if (v === "keys") drawKeys();
+  if (v === "controls") drawControls();
+  if (v === "settings") drawSettings();
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.v)));
+
+// ---------- library ----------
+const MODEL = { 1: "5G", 2: "nano" };
+function visible() {
+  return games.filter((g) => {
+    if (query && !(g.title + " " + g.id).toLowerCase().includes(query)) return false;
+    if (filter === "lock") return g.locked.length > 0;
+    if (filter === "1" || filter === "2") return g.p.includes(+filter);
+    return true;
+  });
+}
+function drawGames() {
+  const list = visible();
+  if (list.length && !list.some((g) => g.id === sel)) sel = list[0].id;
+  $("empty").hidden = games.length > 0;
+  $("games").innerHTML = list.map((g) => {
+    const all = g.locked.length && g.locked.length === g.p.length;
+    return `<button class="g${g.id === sel ? " sel" : ""}${all ? " lock" : ""}" data-id="${esc(g.id)}">
+      <span class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}')"></span><b>${esc(g.title)}</b>
+      ${g.p.map((p) => `<span class="tag">${MODEL[p]}</span>`).join("")}${g.locked.length ? '<span class="tag k">Needs a key</span>' : ""}</button>`;
+  }).join("");
+  if (games.length && !list.length) $("games").innerHTML = `<p class="mute">No games match.</p>`;
+  const n = games.filter((g) => g.locked.length).length;
+  $("lockcount").textContent = n || "";
+  drawDetails();
+}
+$("games").addEventListener("click", (e) => {
+  const b = e.target.closest(".g"); if (!b) return;
+  if (sel === b.dataset.id && matchMedia("(min-width: 861px)").matches) { play(); return; }
+  select(b.dataset.id, true);
+});
+$("games").addEventListener("dblclick", (e) => { if (e.target.closest(".g")) play(); });
+function select(id, open) {
+  sel = id;
+  document.querySelectorAll(".g").forEach((b) => b.classList.toggle("sel", b.dataset.id === id));
+  drawDetails();
+  if (open) $("det").classList.add("on");
+}
+function drawDetails() {
+  const g = games.find((x) => x.id === sel), d = $("det");
+  if (!g) { d.innerHTML = `<p class="mute">Choose a game.</p>`; return; }
+  const st = (p) => g.status && g.status[p] ? "tested" : "untested";
+  d.innerHTML = `<button class="close" id="dclose" aria-label="Close">×</button>
+    <div class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}')"></div>
+    <h3>${esc(g.title)}</h3><div class="mute" style="font-size:13px">${esc(g.id)}</div>
+    <div class="lab">Model</div>
+    <div class="seg" id="dmodel">${[1, 2].map((p) => `<button data-v="${p}" ${g.p.includes(p) ? "" : "disabled"} class="${g.model === p ? "on" : ""}" title="${g.p.includes(p) ? st(p) : "no build"}">${MODEL[p]}${g.locked.includes(p) ? " · key" : ""}</button>`).join("")}</div>
+    <div class="lab">Wheel</div>
+    <div class="seg" id="dwheel">${["press", "touch"].map((w) => `<button data-v="${w}" class="${g.wheel === w ? "on" : ""}">${w === "press" ? "Press" : "Touch"}</button>`).join("")}</div>
+    ${g.note ? `<div class="note">${esc(g.note)}</div>` : ""}
+    ${g.locked.includes(g.model) ? `<div class="note">This copy is encrypted for its buyer's account. Add your key under Keys.</div>` : ""}
+    <button class="btn p play" id="dplay" ${g.locked.includes(g.model) ? "disabled" : ""}>Play</button>
+    <div class="lab">Saves</div><button class="btn" id="dsaves" style="width:100%">Delete save data…</button>
+    <div class="lab">Found in</div><div class="mute" style="font-size:12.5px;overflow-wrap:anywhere">${esc(g.source)}</div>`;
+  $("dclose").onclick = () => d.classList.remove("on");
+  $("dplay").onclick = play;
+  d.querySelectorAll("#dmodel button").forEach((b) => b.onclick = () => setGame(g, { model: +b.dataset.v }));
+  d.querySelectorAll("#dwheel button").forEach((b) => b.onclick = () => setGame(g, { wheel: b.dataset.v }));
+  $("dsaves").onclick = async () => {
+    if ($("dsaves").dataset.armed !== "1") { $("dsaves").dataset.armed = "1"; $("dsaves").textContent = "Tap again to delete this game's saves"; return; }
+    const r = await api("/api/delete-saves", { id: g.id });
+    toast(r.ok ? "Save data deleted" : r.error); drawDetails();
+  };
+}
+async function setGame(g, patch) {
+  Object.assign(g, patch);
+  await api("/api/game-settings", { id: g.id, ...patch });
+  drawDetails();
+}
+$("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); drawGames(); });
+document.querySelectorAll(".tools .chip").forEach((c) => c.addEventListener("click", () => {
+  filter = c.dataset.f; document.querySelectorAll(".tools .chip").forEach((x) => x.classList.toggle("on", x === c)); drawGames();
+}));
+async function loadGames() {
+  const r = await api("/api/games");
+  games = r.games;
+  if (!sel && games.length) sel = (games.find((g) => !g.locked.includes(g.model)) || games[0]).id;
+  drawGames();
+}
+
+// ---------- playing ----------
+function play() {
+  const g = games.find((x) => x.id === sel); if (!g) return;
+  if (g.locked.includes(g.model)) { toast("This game needs your key: see Keys."); return; }
+  const f = $("player");
+  f.src = `/play?id=${encodeURIComponent(g.id)}&p=${g.model}`;
+  f.classList.add("on");
+  f.onload = () => { try { f.contentWindow.focus(); } catch (e) {} };
+  f.focus();
+}
+addEventListener("message", (e) => {
+  if (e.data && e.data.fliwheel === "quit") {
+    const f = $("player"); f.classList.remove("on"); f.src = "about:blank";
+    loadGames().then(() => { const b = document.querySelector(".g.sel"); if (b) b.focus(); });
+  }
+});
+
+// ---------- import ----------
+let fileMode = "games";
+function chooseFiles(m) { fileMode = m; const i = $("files"); i.accept = m === "keys" ? ".txt" : ".ipg,.zip"; i.value = ""; i.click(); }
+$("files").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  for (const [i, f] of files.entries()) {
+    toast(`Importing ${f.name} (${i + 1} of ${files.length})…`, 60000);
+    const r = await api(`/api/import?name=${encodeURIComponent(f.name)}`, f);
+    if (!r.ok) { toast(`${f.name}: ${r.error}`, 5000); continue; }
+  }
+  toast(files.length ? `Imported ${files.length} file${files.length > 1 ? "s" : ""}` : "Nothing imported");
+  await loadGames(); drawKeys(); if (wizStep) drawWiz();
+});
+$("e-add").onclick = () => { show("settings"); $("folderpath").focus(); };
+$("e-import").onclick = () => chooseFiles("games");
+
+// ---------- keys ----------
+async function drawKeys() {
+  const k = await api("/api/keys");
+  $("keysum").innerHTML = `<div class="row"><span class="grow">Games ready to play</span><b class="ok">${k.ready}</b></div>
+    <div class="row"><span class="grow">Games that need a key</span><b class="${k.locked.length ? "warn" : "ok"}">${k.locked.length}</b></div>
+    <div class="row"><span class="grow">Keys on file</span><span>${k.accounts} account, ${k.contents} game</span></div>
+    ${k.locked.map((g) => `<div class="row"><span class="grow">${esc(g.title)}</span><span class="mute">${g.locked.map((p) => MODEL[p]).join(", ")}</span></div>`).join("")}
+    <div class="row mute" style="font-size:12.5px;overflow-wrap:anywhere">Key file: ${esc(k.path)}</div>`;
+  return k;
+}
+async function addKeys(text) {
+  const r = await api("/api/keys", text);
+  if (!r.ok) { toast(r.error); return; }
+  toast(r.added ? `${r.added} key line${r.added > 1 ? "s" : ""} added` : "No new valid key lines found");
+  await loadGames(); drawKeys();
+}
+$("keyadd").onclick = () => { addKeys($("keytext").value); $("keytext").value = ""; };
+$("keyfile").onclick = () => chooseFiles("keys");
+
+// ---------- controls ----------
+const BIND_NAMES = { action: "Select (centre)", menu: "Menu", left: "Previous", right: "Next", play: "Play/Pause", turn_back: "Turn back", turn_fwd: "Turn forward", pause: "Pause menu" };
+let listening = null;
+const keyLabel = (k) => ({ " ": "Space", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }[k] || (k.length === 1 ? k.toUpperCase() : k));
+function drawControls() {
+  const keys = settings.keys || {};
+  $("binds").innerHTML = Object.keys(BIND_NAMES).map((n) => `<span>${BIND_NAMES[n]}</span>
+    <span>${(keys[n] || []).map((k) => `<span class="key">${esc(keyLabel(k))}</span>`).join("") || '<span class="mute">none</span>'}</span>
+    <button class="btn${listening === n ? " listen" : ""}" data-b="${n}">${listening === n ? "Press a key…" : "Add key"}</button>`).join("");
+  $("binds").querySelectorAll("button").forEach((b) => b.onclick = () => { listening = listening === b.dataset.b ? null : b.dataset.b; drawControls(); });
+  document.querySelectorAll("#turnstep button").forEach((b) => b.classList.toggle("on", +b.dataset.v === (settings.turn_step || 2)));
+  $("lefty").checked = localStorage.lefty === "1";
+  const pads = allPads();
+  if (pads.length) $("pads").innerHTML = pads.map((p) => `<div class="ok">● ${esc(p.id)}</div>`).join("");
+}
+addEventListener("keydown", (e) => {
+  if (!listening) return;
+  e.preventDefault(); e.stopPropagation();
+  const keys = settings.keys;
+  if (e.key === "Backspace") keys[listening] = [];
+  else if (!keys[listening].includes(e.key)) {
+    // A key does one thing: take it off any other binding.
+    for (const n in keys) keys[n] = keys[n].filter((k) => k !== e.key);
+    keys[listening].push(e.key);
+  }
+  listening = null; saveSettings({ keys }); drawControls();
+}, true);
+$("kreset").onclick = async () => { await api("/api/settings", { keys: null }); await loadSettings(); drawControls(); };
+document.querySelectorAll("#turnstep button").forEach((b) => b.onclick = () => { saveSettings({ turn_step: +b.dataset.v }); drawControls(); });
+$("lefty").onchange = (e) => { localStorage.lefty = e.target.checked ? "1" : "0"; };
+addEventListener("gamepadconnected", (e) => { toast("Controller connected: " + e.gamepad.id.split("(")[0]); if ($("v-controls").classList.contains("on")) drawControls(); });
+
+// ---------- settings ----------
+async function loadSettings() { settings = await api("/api/settings"); if (!settings.keys || !Object.keys(settings.keys).length) { await api("/api/settings", { keys: null }); settings = await api("/api/settings"); } }
+async function saveSettings(patch) { Object.assign(settings, patch); await api("/api/settings", patch); }
+function drawSettings() {
+  const fixed = [...(info.extra_folders || []), info.imported_dir];
+  $("folders").innerHTML = settings.folders.map((f) => `<div class="row"><span class="grow">${esc(f)}</span><button class="btn" data-rm="${esc(f)}">Remove</button></div>`).join("")
+    + fixed.filter(Boolean).map((f) => `<div class="row"><span class="grow">${esc(f)}</span><span class="mute">${f === info.imported_dir ? "imported games" : "always scanned"}</span></div>`).join("");
+  $("folders").querySelectorAll("[data-rm]").forEach((b) => b.onclick = async () => { await api("/api/folders", { remove: b.dataset.rm }); settings = await api("/api/settings"); await refresh(); drawSettings(); });
+  $("folderpick").hidden = !info.can_pick_folder;
+  document.querySelectorAll("#housing button").forEach((b) => b.classList.toggle("on", b.dataset.v === settings.housing));
+  $("dualrow").hidden = !(window.FliwheelNative && window.FliwheelNative.hasSecondDisplay());
+  document.querySelectorAll("#dual button").forEach((b) => b.classList.toggle("on", b.dataset.v === (settings.dual || "auto")));
+  $("lan").checked = !!settings.lan;
+  $("lanurl").innerHTML = info.lan_url ? `Open <b>${esc(info.lan_url)}</b> on a phone on the same Wi-Fi.` : (settings.lan ? "Restart fliwheel to start serving." : "");
+  $("about").innerHTML = `fliwheel ${esc(info.version)} on ${esc(info.os)}<br>Data folder: ${esc(info.data_dir)}<br>${games.length} games in the library.
+    <br><a href="https://github.com/xXJSONDeruloXx/fliwheel" target="_blank" rel="noopener">Source and help</a>`;
+}
+async function addFolder(path) {
+  if (!path) return;
+  const r = await api("/api/folders", { add: path });
+  if (!r.ok) { toast(r.error); return false; }
+  settings = await api("/api/settings");
+  await refresh(); toast(`Added ${path}`); drawSettings(); return true;
+}
+$("folderadd").onclick = async () => { if (await addFolder($("folderpath").value.trim())) $("folderpath").value = ""; };
+$("folderpick").onclick = async () => { const r = await api("/api/pick-folder", {}); if (r.path) addFolder(r.path); };
+$("importbtn").onclick = () => chooseFiles("games");
+$("rescan").onclick = async () => { toast("Scanning…"); await api("/api/rescan", {}); await loadGames(); toast(`${games.length} games`); };
+document.querySelectorAll("#housing button").forEach((b) => b.onclick = () => { saveSettings({ housing: b.dataset.v }); drawSettings(); });
+document.querySelectorAll("#dual button").forEach((b) => b.onclick = () => { saveSettings({ dual: b.dataset.v }); drawSettings(); });
+$("lan").onchange = (e) => { saveSettings({ lan: e.target.checked }); drawSettings(); };
+$("rewiz").onclick = () => openWiz();
+
+// ---------- first-time setup ----------
+function openWiz() { wizStep = 1; $("wiz").classList.add("on"); drawWiz(); }
+async function drawWiz() {
+  const b = $("wizbox"), steps = `<div class="steps">${[1, 2, 3, 4].map((i) => `<i class="${i <= wizStep ? "on" : ""}"></i>`).join("")}</div>`;
+  const nav = (back, next, label = "Next") => `<div class="wbtns">${back ? '<button class="btn" id="wback">Back</button>' : '<button class="btn" id="wskip">Skip setup</button>'}<button class="btn p" id="wnext">${label}</button></div>`;
+  if (wizStep === 1) {
+    b.innerHTML = `${steps}<h1>Welcome to fliwheel</h1>
+      <p>fliwheel plays the click-wheel games made for the iPod 5G, classic and nano 3G on this ${info.os === "android" ? "device" : "computer"}. It ships no games and no keys: you bring the copies you own.</p>
+      <p class="mute">Next: find your games, add keys for purchased copies, and check your controls. Everything here can be changed later in Settings.</p>${nav(false, true)}`;
+  } else if (wizStep === 2) {
+    const norm = (f) => f.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+    const have = new Set([...settings.folders, ...(info.extra_folders || [])].map(norm));
+    const sugg = (info.suggested || []).filter((f) => !have.has(norm(f)));
+    b.innerHTML = `${steps}<h1>Add your games</h1>
+      <p class="mute">A folder of game bundles (each with a Manifest.plist), a copy of an iPod's Games_RO folder, or .ipg files from iTunes Media.</p>
+      ${sugg.map((f) => `<div class="row"><span class="grow">${esc(f)}</span><button class="btn" data-add="${esc(f)}">Add</button></div>`).join("")}
+      ${settings.folders.map((f) => `<div class="row"><span class="grow">${esc(f)}</span><span class="ok">added</span></div>`).join("")}
+      ${(info.extra_folders || []).map((f) => `<div class="row"><span class="grow">${esc(f)}</span><span class="mute">scanned automatically</span></div>`).join("")}
+      <div class="row"><input type="text" id="wpath" class="grow" placeholder="Paste a folder path" aria-label="Folder path"><button class="btn" id="wadd">Add</button>${info.can_pick_folder ? '<button class="btn" id="wpick">Choose…</button>' : ""}</div>
+      <div class="row"><span class="grow">Or copy .ipg files or zipped game folders into fliwheel</span><button class="btn" id="wimport">Import files…</button></div>
+      <p style="margin-top:12px"><b class="${games.length ? "ok" : "warn"}">${games.length} game${games.length === 1 ? "" : "s"} found</b></p>${nav(true, true)}`;
+    b.querySelectorAll("[data-add]").forEach((x) => x.onclick = async () => { await addFolder(x.dataset.add); drawWiz(); });
+    $("wadd").onclick = async () => { if (await addFolder($("wpath").value.trim())) drawWiz(); };
+    if ($("wpick")) $("wpick").onclick = async () => { const r = await api("/api/pick-folder", {}); if (r.path && await addFolder(r.path)) drawWiz(); };
+    $("wimport").onclick = () => chooseFiles("games");
+  } else if (wizStep === 3) {
+    const k = await api("/api/keys");
+    b.innerHTML = `${steps}<h1>Keys for purchased games</h1>
+      <div class="row"><span class="grow">Ready to play</span><b class="ok">${k.ready}</b></div>
+      <div class="row"><span class="grow">Need a key</span><b class="${k.locked.length ? "warn" : "ok"}">${k.locked.length}</b></div>
+      ${k.locked.length ? `<p class="mute" style="margin-top:10px">Paste your key lines or choose a keys.txt. You can also do this later under Keys.</p>
+      <textarea id="wkeys" spellcheck="false" placeholder="account … or content …"></textarea>
+      <div class="wbtns" style="justify-content:flex-start"><button class="btn" id="wkeyfile">Choose keys.txt…</button><button class="btn" id="wkeyadd">Add keys</button></div>`
+      : `<p class="mute" style="margin-top:10px">None of your games needs a key.</p>`}${nav(true, true)}`;
+    if ($("wkeyadd")) { $("wkeyadd").onclick = async () => { await addKeys($("wkeys").value); drawWiz(); }; $("wkeyfile").onclick = () => chooseFiles("keys"); }
+  } else if (wizStep === 4) {
+    const pads = allPads();
+    b.innerHTML = `${steps}<h1>Controls and look</h1>
+      <div class="row"><span class="grow">Keyboard</span><span class="mute">Enter select · Backspace menu · arrows · Q/E turn · Esc pause</span></div>
+      <div class="row"><span class="grow">Mouse or touch</span><span class="mute">drag around the on-screen wheel, tap its buttons</span></div>
+      <div class="row"><span class="grow">Controller</span>${pads.length ? `<span class="ok">${esc(pads[0].id.split("(")[0])}</span>` : '<span class="mute">press a button on it to check</span>'}</div>
+      <div class="lab">Housing</div>
+      <div class="seg" id="whousing"><button data-v="white">White</button><button data-v="black">Black</button><button data-v="screen">Screen only</button></div>
+      ${nav(true, true, "Finish")}`;
+    b.querySelectorAll("#whousing button").forEach((x) => { x.classList.toggle("on", x.dataset.v === settings.housing); x.onclick = () => { saveSettings({ housing: x.dataset.v }); drawWiz(); }; });
+  }
+  const done = async () => { $("wiz").classList.remove("on"); wizStep = 0; await saveSettings({ setup_done: true }); loadGames(); };
+  if ($("wskip")) $("wskip").onclick = done;
+  if ($("wback")) $("wback").onclick = () => { wizStep--; drawWiz(); };
+  if ($("wnext")) { $("wnext").onclick = () => { if (wizStep === 4) done(); else { wizStep++; drawWiz(); } }; $("wnext").focus(); }
+}
+addEventListener("gamepadconnected", () => { if (wizStep === 4) drawWiz(); });
+
+// ---------- keyboard and controller navigation ----------
+function cols() {
+  const items = [...document.querySelectorAll(".g")];
+  if (items.length < 2) return 1;
+  const top = items[0].offsetTop; let n = 0;
+  for (const it of items) { if (it.offsetTop !== top) break; n++; }
+  return Math.max(1, n);
+}
+function moveSel(dx, dy) {
+  const list = visible(); if (!list.length) return;
+  let i = Math.max(0, list.findIndex((g) => g.id === sel));
+  i = Math.max(0, Math.min(list.length - 1, i + dx + dy * cols()));
+  select(list[i].id, false);
+  const b = document.querySelector(`.g[data-id="${CSS.escape(list[i].id)}"]`);
+  if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "nearest" }); }
+}
+const libraryActive = () => $("v-library").classList.contains("on") && !$("player").classList.contains("on") && !wizStep;
+addEventListener("keydown", (e) => {
+  if (listening || !libraryActive() || e.target.tagName === "INPUT") return;
+  const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (m) { e.preventDefault(); moveSel(...m); }
+  else if (e.key === "Enter" && document.activeElement.classList.contains("g")) { e.preventDefault(); play(); }
+});
+let padPrev = {}, padNext = 0;
+// The Android app hands the controller over natively (see MainActivity.kt).
+// Each button keeps a count of its presses, so a tap shorter than one poll still counts
+// once for every page that reads it (this one and the game's frame).
+window.__fwPad = (b, a) => {
+  const s = window.__fwPadState || (window.__fwPadState = { b: 0, a, downs: new Array(16).fill(0) });
+  for (let i = 0; i < 16; i++) if ((b & (1 << i)) && !(s.b & (1 << i))) s.downs[i]++;
+  s.b = b; s.a = a;
+};
+const padSeen = new Array(16).fill(0);
+function allPads() {
+  const s = window.__fwPadState;
+  if (s) {
+    const buttons = Array.from({ length: 16 }, (_, i) => {
+      const tapped = s.downs[i] !== padSeen[i];
+      padSeen[i] = s.downs[i];
+      return { pressed: !!(s.b & (1 << i)) || tapped };
+    });
+    return [{ id: "Built-in controller", axes: s.a, buttons }];
+  }
+  return navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+}
+function padLoop() {
+  const pads = allPads();
+  const p = {};
+  for (const gp of pads) {
+    gp.buttons.forEach((b, i) => { if (b.pressed) p[i] = true; });
+    const [x = 0, y = 0] = gp.axes;
+    if (x < -0.6) p[14] = 1; if (x > 0.6) p[15] = 1; if (y < -0.6) p[12] = 1; if (y > 0.6) p[13] = 1;
+  }
+  const now = performance.now();
+  if (libraryActive()) {
+    const dir = p[14] ? [-1, 0] : p[15] ? [1, 0] : p[12] ? [0, -1] : p[13] ? [0, 1] : null;
+    const fresh = [12, 13, 14, 15].some((i) => p[i] && !padPrev[i]);
+    if (dir && (fresh || now > padNext)) { moveSel(...dir); padNext = now + (fresh ? 380 : 120); }
+    if (p[0] && !padPrev[0]) play();
+    if (p[2] && !padPrev[2]) { const g = games.find((x) => x.id === sel); if (g && g.p.length > 1) setGame(g, { model: g.model === 1 ? 2 : 1 }); }
+  } else if (wizStep && p[0] && !padPrev[0] && $("wnext")) $("wnext").click();
+  padPrev = p;
+  requestAnimationFrame(padLoop);
+}
+requestAnimationFrame(padLoop);
+
+async function refresh() { info = await api("/api/info"); await loadGames(); }
+(async () => {
+  await loadSettings();
+  await refresh();
+  $("ver").textContent = "Version " + info.version;
+  if (!settings.setup_done) openWiz();
+})();
+}
+</script>
+</body>
+</html>

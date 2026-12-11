@@ -1,0 +1,19 @@
+//! fliwheel-runtime: what every frontend shares.
+//!
+//! - [`db`]: the shipped game database (status per model, wheel mode, renderer options).
+//! - [`config`]: the player's settings, kept as JSON in the data folder.
+//! - [`library`]: finding game bundles and `.ipg` packages in the player's folders.
+//! - [`server`]: runs one game at a time and serves the UI, frames, audio and input over
+//!   HTTP and a WebSocket. The desktop and Android apps show its page in a webview; the
+//!   LAN server shows the same page on a phone.
+
+#[macro_use]
+extern crate log;
+
+pub mod config;
+pub mod db;
+pub mod ipg;
+pub mod library;
+pub mod server;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
