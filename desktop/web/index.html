@@ -120,7 +120,7 @@ let games = [], sel = 0, plat = {}, mode = "menu", ws = null, wsPort = 0, curren
 // buttons. "touch": the finger's position on the ring is reported for as long
 // as it rests there, like a real wheel being touched, and the labels are not
 // buttons (Phase, Bejeweled 1.0, Tetris 1.0 read the wheel this way).
-const TOUCH_GAMES = new Set(["66666", "55555", "1D000"]);
+const TOUCH_GAMES = new Set(["66666", "55555", "1D000", "1B200"]);
 function touchMode() {
   if (!current) return false;
   const saved = localStorage["wheel:" + current.id];
