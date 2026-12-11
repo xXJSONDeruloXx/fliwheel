@@ -7254,6 +7254,9 @@ impl Eapp {
             }
             12 => self.handle_misc12_local_time(args),
             14 => self.handle_resolve_stream_name(args),
+            // Battery level, 0..=20 (Spore `0x18004a10` polls it once a
+            // second, clamps to 20 and draws the gauge); report it full.
+            13 => 20,
             _ => 0,
         }
     }
