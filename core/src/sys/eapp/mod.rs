@@ -2769,7 +2769,7 @@ impl Eapp {
             // different register), so the register must modulate there. LOST
             // and the Sims set the register to unrelated values, so the
             // default ignores it.
-            if self.metadata.title == "13100" {
+            if self.metadata.title == "99999" || self.metadata.title.starts_with("fp-cubis2_") {
                 gl.no_modulate = false;
             }
             self.retail_gl = Some(gl);
@@ -7395,21 +7395,7 @@ impl Eapp {
                     (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(&r4);
                 let r5_is_work_ram =
                     (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(&r5);
-                // Chess and Backgammon (5G) polls from inside its event walker
-                // (0x18008d94, `push {r2-r8, lr}`), whose r4/r5 are the walk
-                // cursor; the owner is the caller's r5, saved at [sp+0xc],
-                // and the next frame reads the head from [owner+0x30]
-                // (0x18042914).
-                let chess_owner = if self.metadata.title == "21002" && !self.nano_abi {
-                    let sp = self.cpu.reg_get(mode, reg::SP);
-                    self.read_guest_u32(sp.wrapping_add(0xc))
-                        .filter(|o| (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(o))
-                } else {
-                    None
-                };
-                let input_obj = if let Some(owner) = chess_owner {
-                    owner
-                } else if r4_is_work_ram {
+                let input_obj = if r4_is_work_ram {
                     r4
                 } else if r5_is_work_ram {
                     r5
