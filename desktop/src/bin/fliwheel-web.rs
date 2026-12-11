@@ -370,7 +370,11 @@ fn serve_http(shared: Arc<Shared>, port: u16) {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
         match (req.method(), path.as_str()) {
-            (tiny_http::Method::Get, "/") => respond(req, 200, "text/html; charset=utf-8", PAGE.as_bytes().to_vec()),
+            (tiny_http::Method::Get, "/") => {
+                // The page beside the sources wins, so edits show on reload.
+                let live = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html")).ok();
+                respond(req, 200, "text/html; charset=utf-8", live.unwrap_or_else(|| PAGE.as_bytes().to_vec()))
+            }
             (tiny_http::Method::Get, "/api/games") => {
                 let list: Vec<Value> = shared
                     .games

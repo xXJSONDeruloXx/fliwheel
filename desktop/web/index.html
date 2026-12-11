@@ -12,7 +12,7 @@
     --wheel: #fbfbfa; --wheel-edge: #cfd0cd; --label: #9a9c9f;
     --screen-bg: #e9eef2; --sel-a: #6fb3ff; --sel-b: #2f7fe0;
   }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-touch-callout: none; }
   html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 20%, #3a3f47, #15171b 70%); overflow: hidden;
     font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none;
     touch-action: none; }
@@ -323,7 +323,26 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => { if (mode === "game" && KEYS[e.key]) send({ k: KEYS[e.key], d: false }); });
 addEventListener("resize", drawMenu);
-document.addEventListener("gesturestart", (e) => e.preventDefault());
+// iOS Safari ignores user-scalable=no: stop double-tap zoom on every
+// control by cancelling the touches themselves (pointer events still
+// arrive), and on the rest of the page by cancelling a second quick tap.
+// Pinch stays available so a zoomed page can always be pinched back.
+for (const el of [wheel, center]) {
+  el.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+  el.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
+}
+let lastTouchEnd = 0;
+document.addEventListener("touchend", (e) => {
+  const now = Date.now();
+  if (now - lastTouchEnd < 350) {
+    e.preventDefault();
+    // A cancelled tap fires no click: deliver it to rows and buttons ourselves.
+    const t = e.changedTouches[0], el = t && document.elementFromPoint(t.clientX, t.clientY);
+    if (el && !wheel.contains(el)) el.click();
+  }
+  lastTouchEnd = now;
+}, { passive: false });
+document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
 loadGames();
 </script>
 </body>
