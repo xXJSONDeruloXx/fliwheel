@@ -165,14 +165,14 @@ impl RegFile {
 
 impl Index<Reg> for RegFile {
     type Output = u32;
-    #[inline]
+    #[inline(always)]
     fn index(&self, idx: Reg) -> &u32 {
         &self.reg[REG_MAP[self.bank][idx as usize]]
     }
 }
 
 impl IndexMut<Reg> for RegFile {
-    #[inline]
+    #[inline(always)]
     fn index_mut(&mut self, idx: Reg) -> &mut u32 {
         &mut self.reg[REG_MAP[self.bank][idx as usize]]
     }

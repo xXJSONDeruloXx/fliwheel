@@ -130,6 +130,9 @@ pub trait Memory {
 pub struct Cpu {
     /// Registers
     reg: RegFile,
+    /// Set when the last instruction was the ARM semihosting call
+    /// `SWI 0x123456`; the host services it and clears the flag.
+    pub semihost: bool,
     /// Disassembler
     #[cfg(feature = "advanced_disasm")]
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -159,6 +162,7 @@ impl Cpu {
     pub fn new() -> Cpu {
         let mut cpu = Cpu {
             reg: RegFile::new_empty(),
+            semihost: false,
             #[cfg(feature = "advanced_disasm")]
             cs: Some(
                 Capstone::new()
@@ -240,21 +244,25 @@ impl Cpu {
     }
 
     /// Check if CPU is currently in Thumb mode.
+    #[inline]
     pub fn thumb_mode(&self) -> bool {
         (self.reg[reg::CPSR] & (1u32 << cpsr::T)) != 0
     }
 
     /// Manually set a register's value.
+    #[inline]
     pub fn reg_set(&mut self, mode: Mode, reg: Reg, val: u32) {
         self.reg.set(mode.reg_bank(), reg, val)
     }
 
     /// Returns a register's value.
+    #[inline]
     pub fn reg_get(&self, mode: Mode, reg: Reg) -> u32 {
         self.reg.get(mode.reg_bank(), reg)
     }
 
     /// Returns the current processor mode.
+    #[inline]
     pub fn mode(&self) -> Mode {
         self.reg.mode()
     }

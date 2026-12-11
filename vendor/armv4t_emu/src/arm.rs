@@ -51,10 +51,36 @@ const INST_MATCH_ORDER: [Instruction; 18] = [
     Instruction::Undefined,
 ];
 
+/// Bits 27..20 and 7..4 of an ARM instruction: the decoding key.
+const DECODE_KEY_MASK: u32 = 0x0ff0_00f0;
+
+/// For each decoding key (bits 27..20 then 7..4), the first entry of
+/// `INST_MATCH_ORDER` whose pattern agrees with those bits.
+static DECODE_START: [u8; 4096] = decode_start_table();
+
+const fn decode_start_table() -> [u8; 4096] {
+    let mut table = [0u8; 4096];
+    let mut key = 0;
+    while key < 4096 {
+        let bits = (((key as u32) >> 4) << 20) | (((key as u32) & 0xf) << 4);
+        let mut i = 0;
+        while i < INST_MATCH_ORDER.len() {
+            let (mask, test) = INST_MATCH_ORDER[i].pattern();
+            if (bits ^ test) & mask & DECODE_KEY_MASK == 0 {
+                break;
+            }
+            i += 1;
+        }
+        table[key] = i as u8;
+        key += 1;
+    }
+    table
+}
+
 impl Instruction {
     #[inline]
     #[rustfmt::skip]
-    fn pattern(self) -> (u32, u32) {
+    const fn pattern(self) -> (u32, u32) {
         use self::Instruction::*;
         match self {
             BranchEx    => (0x0fff_fff0, 0x012f_ff10),
@@ -78,8 +104,13 @@ impl Instruction {
         }
     }
 
+    #[inline]
     fn decode(inst: u32) -> Instruction {
-        for typ in INST_MATCH_ORDER.iter() {
+        // Patterns before the table's start index cannot match these key
+        // bits, so the scan below gives the same answer, usually first try.
+        let key = ((inst >> 16) & 0xff0) | ((inst >> 4) & 0xf);
+        let start = DECODE_START[key as usize] as usize;
+        for typ in INST_MATCH_ORDER[start..].iter() {
             let (mask, test) = typ.pattern();
             if inst.mask_match(mask, test) {
                 return *typ;
@@ -728,7 +759,13 @@ impl Cpu {
                 self.reg[rd] = val;
             }
             SoftwareInt => {
-                self.exception(Exception::Software);
+                // `SWI 0x123456` is a semihosting call the host services;
+                // PC already points past it.
+                if inst & 0x00ff_ffff == 0x0012_3456 {
+                    self.semihost = true;
+                } else {
+                    self.exception(Exception::Software);
+                }
             }
             CoprocReg => {
                 let cpopc = inst.extract(21, 3);
@@ -802,6 +839,31 @@ mod test {
         check!(Swap,        0xE10D_1090);
         check!(SoftwareInt, 0xEF00_0000);
         check!(Undefined,   0xE7DE_AD10);
+    }
+
+    #[test]
+    fn decode_table_matches_linear_scan() {
+        let linear = |inst: u32| {
+            INST_MATCH_ORDER
+                .iter()
+                .copied()
+                .find(|t| {
+                    let (mask, test) = t.pattern();
+                    (inst ^ test) & mask == 0
+                })
+                .unwrap()
+        };
+        let mut x: u32 = 0x1234_5678;
+        for _ in 0..1_000_000 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            assert_eq!(Instruction::decode(x), linear(x), "{:#010x}", x);
+        }
+        for key in 0..4096u32 {
+            for low in [0u32, 0xf, 0xf00, 0xfff0f, 0xfff0f] {
+                let inst = ((key >> 4) << 20) | ((key & 0xf) << 4) | low;
+                assert_eq!(Instruction::decode(inst), linear(inst), "{:#010x}", inst);
+            }
+        }
     }
 
     macro_rules! emutest {

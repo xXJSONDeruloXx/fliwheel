@@ -708,7 +708,8 @@ pub struct Eapp {
     nano_fb_index: usize,
     nano_users: nano::NanoUsers,
     nano_gl: nano_gl::NanoGl,
-    recent_pcs: VecDeque<u32>,
+    /// The last distinct PCs, oldest at `.1`, for hang and fault reports.
+    recent_pcs: ([u32; RECENT_PC_LIMIT], usize),
     input_state: Arc<Mutex<EappInputState>>,
     /// Previous logical InputEvents event-id mask. The firmware event-list API
     /// reports button transitions (press/release nodes), not a permanently
@@ -771,6 +772,11 @@ pub struct Eapp {
     /// Per-instruction diagnostics, read from the environment once:
     /// (FLIWHEEL_PC_HIST, EAPP_STRING_TRACE).
     pc_hooks: (bool, bool),
+    /// Per-instruction hooks that belong to one title: (Tetris 66666,
+    /// Vortex 12345), decided once instead of comparing titles every step.
+    title_hooks: (bool, bool),
+    /// An environment switch turned on one of `step`'s RE hooks.
+    step_hooks_env: bool,
     pending_guest_calls: VecDeque<PendingGuestCall>,
     /// Number of callbacks that were already due when the current callback
     /// batch began. Callbacks queued while servicing one of those callbacks
@@ -1214,6 +1220,12 @@ impl Eapp {
                 watch_frame_window: Self::parse_watch_frames_env(),
                 watch_frame: 0,
             },
+            title_hooks: (image.metadata.title == "66666", image.metadata.title == "12345"),
+            step_hooks_env: fliwheel_var_os("EAPP_ASYNC3_COMPLETE").is_some()
+                || fliwheel_var_os("EAPP_HOST_EVENT_FLAGS").is_some()
+                || fliwheel_var_os("EAPP_AUDIO_SLOT_BIT").is_some()
+                || env_os("EAPP_TEXAS_TRACE").is_some()
+                || texgen_verbose_enabled(),
             metadata: image.metadata,
             header: image.header,
             imports,
@@ -1227,7 +1239,7 @@ impl Eapp {
             nano_fb_index: 0,
             nano_users: nano::NanoUsers::default(),
             nano_gl: nano_gl::NanoGl::default(),
-            recent_pcs: VecDeque::with_capacity(RECENT_PC_LIMIT),
+            recent_pcs: ([0; RECENT_PC_LIMIT], 0),
             input_state,
             input_event_prev_mask: 0,
             input_event_reversed_owner: None,
@@ -2186,6 +2198,11 @@ impl Eapp {
             }
         }
 
+        // Everything up to `cpu.step` watches for particular PCs, for one
+        // title or one diagnostic. Skipping the lot when none of them can
+        // fire makes every instruction cheaper (Spore draws in software and
+        // runs ~9M instructions a frame).
+        if self.step_hooks_live() {
         // Tetris parsed-resource RE shim for AsyncFileIO:0 wav streaming.
         // Initiator-B (`0x1801fcc8`) calls AsyncFileIO:0, then immediately
         // writes `[request+4]=1` at `0x1801fd4c` to mark the request in-flight.
@@ -2225,7 +2242,7 @@ impl Eapp {
         // Bootstrap preallocates work-RAM scratch structures for both cases.
         // This is intentionally gated by bundle id and exact PC/range so
         // working titles cannot observe it.
-        if self.metadata.title == "12345" {
+        if self.title_hooks.1 {
             if pc == 0x1801_4d54u32 || pc == 0x1801_1290u32 {
                 let mode = self.cpu.mode();
                 let current_r0 = self.cpu.reg_get(mode, 0);
@@ -2439,13 +2456,16 @@ impl Eapp {
         self.maybe_trace_guest_pc(pc);
 
         self.maybe_patch_guest_state(pc);
-        if self.handle_guest_svc(pc) {
-            return Ok(());
         }
 
         let mut mem = MemoryAdapter::new(&mut self.bus);
         self.cpu.step(&mut mem);
-        if let Some((access, e)) = mem.exception.take() {
+        let fault = mem.exception.take();
+        if self.cpu.semihost {
+            self.cpu.semihost = false;
+            self.handle_guest_svc(pc);
+        }
+        if let Some((access, e)) = fault {
             let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
             warn!(target: "EAPP", "recent pc trace: {}", self.format_recent_pcs());
             let mode = self.cpu.mode();
@@ -10809,15 +10829,33 @@ impl Eapp {
         if out == 0 {
             return 0;
         }
-        let now = Local::now();
-        let fields = [
-            now.second() as u32,
-            now.minute() as u32,
-            now.hour() as u32,
-            now.day() as u32,
-            now.month0() as u32,
-            (now.year() - 1900) as u32,
-        ];
+        // Converting to local time asks the OS for the time zone, which is
+        // slow on Windows; games with an on-screen clock (Spore) ask many
+        // times a frame, so convert once per wall-clock second.
+        thread_local! {
+            static CACHE: std::cell::Cell<(u64, [u32; 6])> = std::cell::Cell::new((u64::MAX, [0; 6]));
+        }
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let fields = CACHE.with(|c| {
+            let (at, fields) = c.get();
+            if at == secs {
+                return fields;
+            }
+            let now = Local::now();
+            let fields = [
+                now.second() as u32,
+                now.minute() as u32,
+                now.hour() as u32,
+                now.day() as u32,
+                now.month0() as u32,
+                (now.year() - 1900) as u32,
+            ];
+            c.set((secs, fields));
+            fields
+        });
         for (idx, val) in fields.iter().copied().enumerate() {
             let _ = self.write_guest_u32(out.wrapping_add((idx as u32) * 4), val);
         }
@@ -11658,7 +11696,7 @@ impl Eapp {
         // Tetris (66666). Other games place unrelated code at these same
         // virtual addresses and would otherwise produce fabricated audio
         // events with pointer values interpreted as resource IDs.
-        if self.metadata.title != "66666" {
+        if !self.title_hooks.0 {
             return;
         }
         match pc {
@@ -13210,11 +13248,21 @@ impl Eapp {
         info!(target: "EAPP", "request object @ {:#010x}:{}", req, rendered);
     }
 
-    fn handle_guest_svc(&mut self, pc: u32) -> bool {
-        if self.read_guest_u32(pc) != Some(0xef12_3456) {
-            return false;
-        }
+    /// Whether any of the per-PC hooks in `step` can act on this run.
+    #[inline]
+    fn step_hooks_live(&self) -> bool {
+        self.step_hooks_env
+            || self.title_hooks.0
+            || self.title_hooks.1
+            || self.pc_hooks.0
+            || self.pc_hooks.1
+            || self.live_gl.is_some()
+            || !self.guest_pc_trace_pcs.is_empty()
+            || self.control.as_ref().is_some_and(|c| !c.traces.is_empty())
+    }
 
+    /// The guest ran `SWI 0x123456` at `pc` (the CPU has already moved past it).
+    fn handle_guest_svc(&mut self, pc: u32) {
         let call_num = self.cpu.reg_get(self.cpu.mode(), 0);
         let arg_ptr = self.cpu.reg_get(self.cpu.mode(), 1);
         match call_num {
@@ -13232,16 +13280,12 @@ impl Eapp {
                 self.cpu.reg_set(self.cpu.mode(), 0, 0);
             }
         }
-
-        self.cpu
-            .reg_set(self.cpu.mode(), reg::PC, pc.wrapping_add(4));
-        true
     }
 
     fn maybe_patch_guest_state(&mut self, pc: u32) {
         // Only the legacy live-GL path needs the placeholder resources; the
         // retail I/O path loads the real ones before they are read.
-        if self.metadata.title != "66666" || self.retail_async_enabled() {
+        if !self.title_hooks.0 || !(0x18013d4c..=0x18014020).contains(&pc) || self.retail_async_enabled() {
             return;
         }
         if !(0x18013d4c..=0x18014020).contains(&pc) {
@@ -13368,19 +13412,23 @@ impl Eapp {
         String::from_utf8(bytes).ok()
     }
 
+    /// Remember `pc` in a fixed ring (runs once per instruction).
+    #[inline]
     fn record_pc(&mut self, pc: u32) {
-        if self.recent_pcs.back().copied() == Some(pc) {
+        let (ring, next) = &mut self.recent_pcs;
+        let last = (*next + RECENT_PC_LIMIT - 1) % RECENT_PC_LIMIT;
+        if ring[last] == pc {
             return;
         }
-        if self.recent_pcs.len() == RECENT_PC_LIMIT {
-            self.recent_pcs.pop_front();
-        }
-        self.recent_pcs.push_back(pc);
+        ring[*next] = pc;
+        *next = (*next + 1) % RECENT_PC_LIMIT;
     }
 
     fn format_recent_pcs(&self) -> String {
-        self.recent_pcs
-            .iter()
+        let (ring, next) = &self.recent_pcs;
+        (0..RECENT_PC_LIMIT)
+            .map(|i| ring[(next + i) % RECENT_PC_LIMIT])
+            .filter(|&pc| pc != 0)
             .map(|pc| format!("{:#010x}", pc))
             .collect::<Vec<_>>()
             .join(" -> ")
