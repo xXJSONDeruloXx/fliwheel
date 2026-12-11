@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::io::Write;
+use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
@@ -18,7 +18,7 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use fliwheel_core::gui::{ButtonCallback, ScrollCallback, TakeControls};
 use fliwheel_core::sys::eapp::{
-    bundle_save_dir, valid_key_lines, Eapp, EappKey, AUDIO_EVENT_MUSIC, AUDIO_EVENT_MUSIC_PAUSE,
+    bundle_save_dir, valid_key_lines, Eapp, EappKey, WheelTouch, AUDIO_EVENT_MUSIC, AUDIO_EVENT_MUSIC_PAUSE,
     AUDIO_EVENT_MUSIC_STOP, AUDIO_EVENT_PRELOAD, AUDIO_EVENT_VOICE, AUDIO_EVENT_VOICE_STOP,
 };
 use serde_json::{json, Value};
@@ -62,7 +62,8 @@ struct Session {
     stop: Arc<AtomicBool>,
     keys: HashMap<EappKey, ButtonCallback>,
     wheel: Option<ScrollCallback>,
-    touch: Option<TcpStream>,
+    /// A finger resting on the wheel: only the latest report counts.
+    touch: WheelTouch,
 }
 
 pub struct Shared {
@@ -200,15 +201,13 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
                     return;
                 }
             };
-            let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(0);
-            let control = format!("127.0.0.1:{}", port);
-            let control_ok = system.enable_control(&control, false).is_ok();
             system.set_frame_rate(Some(30.0));
             let title = system.title().to_string();
             let render = system.render_callback();
             let audio = system.audio_event_queue();
+            let touch = system.wheel_touch();
             let controls = system.take_controls();
-            let _ = tx.send(Ok((title, render, audio, controls, control_ok.then_some(control))));
+            let _ = tx.send(Ok((title, render, audio, controls, touch)));
             while !stop_game.load(Ordering::SeqCst) {
                 let t = Instant::now();
                 if let Err(e) = system.run_cycles(100_000) {
@@ -223,30 +222,9 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
         })
         .map_err(|e| e.to_string())?;
 
-    let (_title, mut render, audio_queue, controls, control) =
+    let (_title, mut render, audio_queue, controls, touch) =
         rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "the game did not start".to_string())??;
     let title = game.title.clone();
-
-    // Absolute finger positions on the wheel go through the control channel.
-    let touch = control.and_then(|addr| {
-        for _ in 0..20 {
-            if let Ok(s) = TcpStream::connect(&addr) {
-                let _ = s.set_nodelay(true);
-                if let Ok(r) = s.try_clone() {
-                    thread::spawn(move || {
-                        let mut lines = BufReader::new(r);
-                        let mut line = String::new();
-                        while lines.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
-                            line.clear();
-                        }
-                    });
-                }
-                return Some(s);
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        None
-    });
 
     let (keys, wheel) = match controls {
         Some(b) => (b.keys, b.wheel),
@@ -365,9 +343,11 @@ fn handle_input(shared: &Shared, msg: &str) {
         }
     }
     if let Some(t) = v.get("t").and_then(|t| t.as_u64()) {
-        if let Some(c) = s.touch.as_mut() {
-            let _ = writeln!(c, "touch {} 3", t.min(255));
-        }
+        *s.touch.lock().unwrap() = Some((t.min(255) as u8, Instant::now()));
+    }
+    // The finger lifted: stop at once rather than when the last report lapses.
+    if v.get("tu").is_some() {
+        *s.touch.lock().unwrap() = None;
     }
 }
 
@@ -382,13 +362,31 @@ fn serve_ws(shared: Arc<Shared>, listener: TcpListener) {
             // New clients hear only what happens from now on.
             let mut sent_event = shared.events.lock().unwrap().0;
             loop {
-                match ws.read() {
-                    Ok(tungstenite::Message::Text(t)) => handle_input(&shared, &t),
-                    Ok(tungstenite::Message::Close(_)) => break,
-                    Ok(_) => {}
-                    Err(tungstenite::Error::Io(e))
-                        if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                    Err(_) => break,
+                // Take every input message that has arrived, not one per pass: a held
+                // finger reports many times a second, and reading one per pass let them
+                // queue up and replay after the finger lifted.
+                let mut closed = false;
+                for _ in 0..512 {
+                    match ws.read() {
+                        Ok(tungstenite::Message::Text(t)) => handle_input(&shared, &t),
+                        Ok(tungstenite::Message::Close(_)) => {
+                            closed = true;
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(tungstenite::Error::Io(e))
+                            if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                        {
+                            break
+                        }
+                        Err(_) => {
+                            closed = true;
+                            break;
+                        }
+                    }
+                }
+                if closed {
+                    break;
                 }
                 let frame = {
                     let f = shared.frame.lock().unwrap();

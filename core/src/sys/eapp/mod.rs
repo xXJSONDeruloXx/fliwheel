@@ -512,6 +512,8 @@ pub struct EappAudioEvent {
 }
 
 pub type EappAudioEventQueue = Arc<Mutex<VecDeque<EappAudioEvent>>>;
+/// A finger resting on the click wheel: its position byte and when it was last reported.
+pub type WheelTouch = Arc<Mutex<Option<(u8, std::time::Instant)>>>;
 
 /// `resource_type` of a PCM effect voice: `resource_index` is the game's
 /// source handle; a new trigger on the same handle replaces the old one.
@@ -910,6 +912,10 @@ pub struct Eapp {
     /// bank. The guest's Audio:0 r2 value is the stable 0..26 bank index.
     holdem_sfx_paths: Vec<PathBuf>,
     audio_events: EappAudioEventQueue,
+    /// A finger resting on the wheel, from a frontend: the position byte and when it
+    /// was last reported. Only the latest counts, and it lapses shortly after the
+    /// reports stop (the finger lifted).
+    live_touch: WheelTouch,
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
@@ -1328,6 +1334,7 @@ impl Eapp {
             vortex_sfx_bind_index: 0,
             holdem_sfx_paths: Vec::new(),
             audio_events: Arc::new(Mutex::new(VecDeque::new())),
+            live_touch: Arc::new(Mutex::new(None)),
             async_dir_entries: Vec::new(),
             gl_trace_frames: None,
             gl_capture: None,
@@ -1422,6 +1429,12 @@ impl Eapp {
     /// queue without taking ownership of the EAPP runner.
     pub fn audio_event_queue(&self) -> EappAudioEventQueue {
         Arc::clone(&self.audio_events)
+    }
+
+    /// The shared finger-on-the-wheel slot: store `Some((position, Instant::now()))` on
+    /// every report while the finger rests (position 0 = right, 64 = top, counter-clockwise).
+    pub fn wheel_touch(&self) -> WheelTouch {
+        Arc::clone(&self.live_touch)
     }
 
     pub fn render_callback(&self) -> RenderCallback {
@@ -7323,7 +7336,12 @@ impl Eapp {
                     .as_ref()
                     .and_then(|c| c.touch)
                     .filter(|(_, until)| *until >= self.frame_counter)
-                    .map(|(raw, _)| raw);
+                    .map(|(raw, _)| raw)
+                    .or_else(|| {
+                        // A frontend's finger counts until 150 ms after its last report.
+                        let t = *self.live_touch.lock().unwrap();
+                        t.filter(|(_, at)| at.elapsed() < std::time::Duration::from_millis(150)).map(|(p, _)| p)
+                    });
                 let wheel_bits = if let Some(angle) = touch {
                     // A finger resting on the wheel: RetailOS reports `bit30 | position byte`
                     // on every poll while it stays there.

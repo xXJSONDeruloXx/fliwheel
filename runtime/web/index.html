@@ -556,7 +556,13 @@ wheel.addEventListener("pointermove", (e) => {
   // A tick every 15 degrees of travel, like the real wheel's clicker.
   finger.travel = (finger.travel || 0) + Math.abs(d);
   if (finger.travel >= 15 && (finger.touch || finger.rotating || finger.total + Math.abs(d) > 9)) { finger.travel %= 15; haptic("tick"); }
-  if (finger.touch) { send({ t: touchPos(ang) }); send({ w: d / 7.5 }); return; }
+  if (finger.touch) {
+    // Only a change of position is news; the interval keeps a resting finger alive.
+    const p = touchPos(ang);
+    if (p !== finger.pos) { finger.pos = p; send({ t: p }); }
+    send({ w: d / 7.5 });
+    return;
+  }
   finger.total += Math.abs(d);
   if (!finger.rotating && finger.total > 9 && !finger.held) { finger.rotating = true; clearTimeout(finger.timer); }
   if (!finger.rotating) return;
@@ -574,7 +580,7 @@ function endFinger(e) {
   clearTimeout(finger.timer);
   clearInterval(finger.timer);
   const f = finger; finger = null;
-  if (f.touch) return;
+  if (f.touch) { send({ tu: 1 }); return; }
   if (f.held) { pressButton(f.zone, false); return; }
   if (!f.rotating) { pressButton(f.zone, true); setTimeout(() => pressButton(f.zone, false), 90); }
 }
@@ -698,7 +704,11 @@ function padLoop() {
           if (Math.abs(d) > 0.5) send({ w: d / 7.5 });
         }
         padAng = ang;
-      } else padAng = null;
+      } else {
+        // The stick let go: lift the finger now in Touch mode.
+        if (padAng !== null && touchMode()) send({ tu: 1 });
+        padAng = null;
+      }
     }
   }
   const edge = (i) => pressed[i] && !padPrev[i];
