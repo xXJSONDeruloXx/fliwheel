@@ -2769,7 +2769,7 @@ impl Eapp {
             // different register), so the register must modulate there. LOST
             // and the Sims set the register to unrelated values, so the
             // default ignores it.
-            if self.metadata.title == "99999" {
+            if self.metadata.title == "13100" {
                 gl.no_modulate = false;
             }
             self.retail_gl = Some(gl);
@@ -7395,7 +7395,21 @@ impl Eapp {
                     (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(&r4);
                 let r5_is_work_ram =
                     (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(&r5);
-                let input_obj = if r4_is_work_ram {
+                // Chess and Backgammon (5G) polls from inside its event walker
+                // (0x18008d94, `push {r2-r8, lr}`), whose r4/r5 are the walk
+                // cursor; the owner is the caller's r5, saved at [sp+0xc],
+                // and the next frame reads the head from [owner+0x30]
+                // (0x18042914).
+                let chess_owner = if self.metadata.title == "21002" && !self.nano_abi {
+                    let sp = self.cpu.reg_get(mode, reg::SP);
+                    self.read_guest_u32(sp.wrapping_add(0xc))
+                        .filter(|o| (WORK_RAM_BASE..WORK_RAM_BASE + WORK_RAM_SIZE as u32).contains(o))
+                } else {
+                    None
+                };
+                let input_obj = if let Some(owner) = chess_owner {
+                    owner
+                } else if r4_is_work_ram {
                     r4
                 } else if r5_is_work_ram {
                     r5
@@ -8292,7 +8306,12 @@ impl Eapp {
     fn now_playing_duration_ms(&mut self, idx: usize) -> Option<u32> {
         match self.now_playing.get(idx)?.clone() {
             NowPlaying::Track(i) => self.music_library().tracks.get(i).map(|t| t.duration_ms),
-            NowPlaying::Stream(_) => None,
+            NowPlaying::Stream(name) => {
+                // A bundled stream ends with its file (Chess and Backgammon
+                // waits on its splash jingle before the menu).
+                let path = self.resolve_bundle_path(&name)?;
+                music::file_duration_ms(&path)
+            }
         }
     }
 
@@ -8395,6 +8414,18 @@ impl Eapp {
             // Repeat mode, masked to a byte; above 2 is rejected downstream.
             48 => {
                 self.player_repeat = (args[0] & 0xff).min(2);
+                // Repeat turned off after play started (Chess and Backgammon
+                // plays its splash jingle, then sets repeat off, then waits
+                // for the player to stop): the song now ends with its audio.
+                if self.player_repeat == 0 {
+                    if let (1, None, Some(idx)) = (self.player_state, self.player_end_frame, self.now_playing_index) {
+                        self.player_end_frame = self
+                            .now_playing_duration_ms(idx)
+                            .map(|ms| self.player_started_frame + ms as u64 * 30 / 1000);
+                    }
+                } else {
+                    self.player_end_frame = None;
+                }
                 Some(0)
             }
             _ => None,

@@ -126,6 +126,81 @@ fn atoms(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
+/// Length of a bundled audio file in milliseconds: MP4/M4A from `mvhd`,
+/// MP3 by walking its frame headers, WAV from its data chunk.
+pub fn file_duration_ms(path: &Path) -> Option<u32> {
+    let b = fs::read(path).ok()?;
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "mp3" => mp3_duration_ms(&b),
+        "wav" => {
+            if b.len() < 44 || &b[0..4] != b"RIFF" {
+                return None;
+            }
+            let rate = u32::from_le_bytes(b[24..28].try_into().ok()?) as u64;
+            let bytes_per_sec = u32::from_le_bytes(b[28..32].try_into().ok()?) as u64;
+            (bytes_per_sec > 0 && rate > 0).then(|| ((b.len() as u64 - 44) * 1000 / bytes_per_sec) as u32)
+        }
+        _ => {
+            let mut t = Track {
+                path: path.to_path_buf(),
+                title: String::new(),
+                artist: String::new(),
+                album: String::new(),
+                genre: String::new(),
+                duration_ms: 0,
+                sample_rate: 44100,
+            };
+            parse_mp4(&b, &mut t);
+            (t.duration_ms > 0).then_some(t.duration_ms)
+        }
+    }
+}
+
+/// Sum the sample counts of every MPEG audio frame (after any ID3v2 tag).
+fn mp3_duration_ms(b: &[u8]) -> Option<u32> {
+    let mut p = 0usize;
+    if b.len() > 10 && &b[0..3] == b"ID3" {
+        let size = ((b[6] as usize & 0x7f) << 21) | ((b[7] as usize & 0x7f) << 14) | ((b[8] as usize & 0x7f) << 7) | (b[9] as usize & 0x7f);
+        p = 10 + size;
+    }
+    const BITRATES_V1_L3: [u32; 16] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    const BITRATES_V2_L3: [u32; 16] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    let mut micros: u64 = 0;
+    let mut frames = 0u32;
+    while p + 4 <= b.len() {
+        let h = u32::from_be_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]);
+        if h >> 21 != 0x7ff {
+            p += 1;
+            continue;
+        }
+        let version = (h >> 19) & 3; // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+        let layer = (h >> 17) & 3; // 1 = Layer III
+        let bitrate_idx = ((h >> 12) & 0xf) as usize;
+        let rate_idx = ((h >> 10) & 3) as usize;
+        let padding = (h >> 9) & 1;
+        if version == 1 || layer != 1 || rate_idx == 3 || bitrate_idx == 0 || bitrate_idx == 15 {
+            p += 1;
+            continue;
+        }
+        let base_rate = [44100u32, 48000, 32000][rate_idx];
+        let (rate, bitrate, samples) = match version {
+            3 => (base_rate, BITRATES_V1_L3[bitrate_idx], 1152u32),
+            2 => (base_rate / 2, BITRATES_V2_L3[bitrate_idx], 576),
+            _ => (base_rate / 4, BITRATES_V2_L3[bitrate_idx], 576),
+        };
+        let len = (samples / 8 * bitrate * 1000 / rate + padding) as usize;
+        if len < 4 {
+            p += 1;
+            continue;
+        }
+        micros += samples as u64 * 1_000_000 / rate as u64;
+        frames += 1;
+        p += len;
+    }
+    (frames > 0).then(|| (micros / 1000) as u32)
+}
+
 fn parse_mp4(b: &[u8], t: &mut Track) {
     for (kind, body) in atoms(b) {
         if kind != b"moov" {

@@ -1163,7 +1163,11 @@ impl RetailGl {
                 // with a colour array takes its colour from the vertices:
                 // iQuiz leaves the register at zero for its backgrounds and
                 // text, which skipping turned into a black screen.
-                if self.modulate == [0.0; 4] && !colour_array {
+                // Built-in pipelines 13, 14 and 18 draw the texture alone:
+                // Chess and Backgammon leaves the register at zero for its
+                // backgrounds and panels on them.
+                let texture_only = matches!(self.pipeline, 13 | 14 | 18);
+                if self.modulate == [0.0; 4] && !colour_array && !texture_only {
                     continue;
                 }
                 // The register is the ink of an alpha-only texture when no
