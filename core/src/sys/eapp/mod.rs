@@ -8490,6 +8490,15 @@ impl Eapp {
                     args[1]
                 };
                 self.audio_fields.insert((args[0], offset), value);
+                if ordinal == 17 && value == 1 && !self.has_title_sfx_path() {
+                    self.play_generic_pcm_voice(args[0]);
+                }
+                0
+            }
+            7 => {
+                // The voice's sample buffer: (voice, pointer, bytes).
+                self.audio_fields.insert((args[0], 0x100), args[1]);
+                self.audio_fields.insert((args[0], 0x104), args[2]);
                 0
             }
             0 => {
@@ -11649,6 +11658,61 @@ impl Eapp {
             }
             _ => {}
         }
+    }
+
+    /// Titles whose effects already reach the host through a title-specific
+    /// source contract; the generic PCM voice path stays out of their way.
+    fn has_title_sfx_path(&self) -> bool {
+        self.metadata.title == "12345"
+            || self.metadata.title == "66666"
+            || self.uses_holdem_blob_audio_source_abi()
+            || self.uses_wav_audio_source_abi()
+            || self.uses_pacman_wav_audio_source_abi()
+            || self.uses_mspacman_wav_audio_source_abi()
+    }
+
+    /// A PCM voice the game started with `Audio:17(voice, 1)` after
+    /// describing it: `#7` buffer and length, `#10` rate, `#11` channels,
+    /// `#12` bits. The samples are written out as a WAV and queued like any
+    /// other effect, so the host mixer plays exactly what the game supplied.
+    fn play_generic_pcm_voice(&mut self, voice: u32) {
+        let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
+        let (Some(ptr), Some(len)) = (field(self, 0x100), field(self, 0x104)) else { return };
+        let rate = field(self, 0x10).filter(|r| (4000..=96_000).contains(r)).unwrap_or(22_050);
+        let channels = field(self, 0x14).filter(|c| (1..=2).contains(c)).unwrap_or(1);
+        let bits = field(self, 0x18).filter(|b| *b == 8 || *b == 16).unwrap_or(16);
+        if ptr == 0 || len == 0 || len > 8 << 20 {
+            return;
+        }
+        let Some(data) = self.read_guest_bytes(ptr, len as usize) else { return };
+        let mut hasher = DefaultHasher::new();
+        (rate, channels, bits).hash(&mut hasher);
+        data.hash(&mut hasher);
+        let dir = std::env::temp_dir().join("fliwheel_pcm");
+        let path = dir.join(format!("{:016x}.wav", hasher.finish()));
+        if !path.is_file() {
+            let _ = fs::create_dir_all(&dir);
+            let block = channels * bits / 8;
+            let mut wav = Vec::with_capacity(44 + data.len());
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&(channels as u16).to_le_bytes());
+            wav.extend_from_slice(&rate.to_le_bytes());
+            wav.extend_from_slice(&(rate * block).to_le_bytes());
+            wav.extend_from_slice(&(block as u16).to_le_bytes());
+            wav.extend_from_slice(&(bits as u16).to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            wav.extend_from_slice(&data);
+            if fs::write(&path, &wav).is_err() {
+                return;
+            }
+        }
+        info!(target: "EAPP_AUDIO", "pcm voice {} {} Hz {} ch {} bit {} bytes -> {}", voice, rate, channels, bits, len, path.display());
+        self.queue_audio_event(0x5043_4d00 | (voice & 0xff), voice, Some(path));
     }
 
     fn queue_audio_event(
