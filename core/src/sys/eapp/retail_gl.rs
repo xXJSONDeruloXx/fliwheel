@@ -917,7 +917,10 @@ impl RetailGl {
         }
         // Attribute 1 is (u,v) when size=2 and a colour when size=4.
         let attr1_is_colour = matches!(self.arrays[1], Some(a) if a.size == 4);
-        let has_colour = self.has_attr(2);
+        // The texture-only pipelines read no colour attribute: Peggle leaves
+        // a dark-blue colour array enabled from its background gradient, and
+        // honouring it tinted every sprite drawn after.
+        let has_colour = self.has_attr(2) && !matches!(self.pipeline, 13 | 14 | 16 | 18 | 39);
         // A four-component colour array carries alpha (iQuiz fades its
         // "Time's Up!" label in and out this way).
         let colour_alpha = matches!(self.arrays[2], Some(a) if a.size >= 4);
