@@ -26,11 +26,24 @@ fn extra_folders(app: &tauri::App) -> Vec<PathBuf> {
     let mut v = Vec::new();
     #[cfg(target_os = "android")]
     {
-        // The app's folder in shared storage: games copied there over USB appear in the
-        // library without any permission prompt.
-        let dir = PathBuf::from(format!("/storage/emulated/0/Android/data/{}/files/games", app.config().identifier));
-        if std::fs::create_dir_all(&dir).is_ok() {
-            v.push(dir);
+        // The app's folder in shared storage, and on each SD card: games copied there over
+        // USB appear in the library without any permission prompt.
+        let rel = format!("Android/data/{}/files/games", app.config().identifier);
+        let internal = PathBuf::from("/storage/emulated/0").join(&rel);
+        if std::fs::create_dir_all(&internal).is_ok() {
+            v.push(internal);
+        }
+        if let Ok(volumes) = std::fs::read_dir("/storage") {
+            for vol in volumes.flatten() {
+                let name = vol.file_name().to_string_lossy().to_string();
+                if name == "emulated" || name == "self" {
+                    continue;
+                }
+                let dir = vol.path().join(&rel);
+                if dir.is_dir() || std::fs::create_dir_all(&dir).is_ok() {
+                    v.push(dir);
+                }
+            }
         }
     }
     #[cfg(not(target_os = "android"))]

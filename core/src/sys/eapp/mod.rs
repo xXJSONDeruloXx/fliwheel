@@ -919,8 +919,8 @@ pub struct Eapp {
     /// What the guest's frame callback returned last.
     last_frame_result: u32,
     /// The frame of the last file call, and the frame the game first asked to quit.
-    last_io_frame: u64,
-    exit_requested_at: Option<u64>,
+    /// The game reported that it quit (app state 6).
+    guest_quit: bool,
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
@@ -1341,8 +1341,7 @@ impl Eapp {
             audio_events: Arc::new(Mutex::new(VecDeque::new())),
             live_touch: Arc::new(Mutex::new(None)),
             last_frame_result: 0,
-            last_io_frame: 0,
-            exit_requested_at: None,
+            guest_quit: false,
             async_dir_entries: Vec::new(),
             gl_trace_frames: None,
             gl_capture: None,
@@ -1445,27 +1444,15 @@ impl Eapp {
         Arc::clone(&self.live_touch)
     }
 
-    /// Whether the game has quit back to the iPod's menu and finished saving.
+    /// Whether the game has quit back to the iPod's menu.
     ///
-    /// A game asks to quit by setting the first byte of its application object (the
-    /// object RetailOS hands it at launch) to 6; it is 1 while the game runs. Seen in
-    /// EA (Tetris, Sudoku, Spore), PopCap (Peggle, Bejeweled), Mini Golf and Texas
-    /// Hold'em. Several are still saving when they set it, so this waits until the
-    /// state has held for 45 frames and no file call has come for 30.
-    pub fn guest_finished(&mut self) -> bool {
-        if self.app_object == 0 || self.bootstrap_phase != BootstrapPhase::Running {
-            return false;
-        }
-        let state = self.read_guest_bytes(self.app_object, 1).map(|b| b[0]).unwrap_or(0);
-        if state != 6 {
-            self.exit_requested_at = None;
-            return false;
-        }
-        if self.exit_requested_at.is_none() {
-            info!(target: "EAPP", "frame {}: the game asked to quit (app state 6)", self.frame_counter);
-        }
-        let at = *self.exit_requested_at.get_or_insert(self.frame_counter);
-        self.frame_counter.saturating_sub(at) >= 45 && self.frame_counter.saturating_sub(self.last_io_frame) >= 30
+    /// The shared runtime's frame routine copies its state into the first byte of the
+    /// application object every frame: 1 while running, 5 while closing down, and 6
+    /// once it has saved and torn down. Seen in EA (Tetris, Sudoku, Spore), PopCap
+    /// (Peggle, Bejeweled), Mini Golf, Texas Hold'em, Chess and Sonic, 5G and nano.
+    /// The emulator stops calling the game at 6, as the iPod does.
+    pub fn guest_finished(&self) -> bool {
+        self.guest_quit
     }
 
     pub fn render_callback(&self) -> RenderCallback {
@@ -2632,10 +2619,6 @@ impl Eapp {
 
     fn handle_import(&mut self, import_idx: usize) -> FatalMemResult<()> {
         let import = self.imports[import_idx].clone();
-        // File activity, so a game that has asked to quit is let finish saving.
-        if import.module.contains("File") || import.module == "Filesytem" {
-            self.last_io_frame = self.frame_counter;
-        }
         let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
         self.record_pc(pc);
         let lr = self.cpu.reg_get(self.cpu.mode(), reg::LR);
@@ -11456,6 +11439,17 @@ impl Eapp {
                 {
                     self.halted = true;
                     self.drain_watch_log();
+                    return;
+                }
+                // The game reports 6 in its application object once it has quit
+                // (saved and torn down): the iPod stops calling it there. Running it
+                // on reaches freed objects (nano Tetris faults after a held Menu).
+                if self.app_object != 0
+                    && self.read_guest_bytes(self.app_object, 1).map(|b| b[0]) == Some(6)
+                {
+                    info!(target: "EAPP", "frame {}: the game quit (app state 6)", self.frame_counter);
+                    self.guest_quit = true;
+                    self.halted = true;
                     return;
                 }
                 let r0 = self.cpu.reg_get(self.cpu.mode(), 0);
