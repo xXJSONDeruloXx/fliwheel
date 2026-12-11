@@ -1466,17 +1466,23 @@ impl Eapp {
 
     pub fn run(&mut self) -> FatalMemResult<()> {
         while !self.halted {
-            self.step()?;
+            if self.run_plain(u64::MAX)? == 0 {
+                self.step()?;
+            }
         }
         Ok(())
     }
 
     pub fn run_cycles(&mut self, cycles: usize) -> FatalMemResult<()> {
-        for _ in 0..cycles {
-            if self.halted {
-                break;
+        let mut left = cycles as u64;
+        while left > 0 && !self.halted {
+            match self.run_plain(left)? {
+                0 => {
+                    self.step()?;
+                    left -= 1;
+                }
+                n => left -= n,
             }
-            self.step()?;
         }
         Ok(())
     }
@@ -2172,16 +2178,7 @@ impl Eapp {
         if self.frame_counter != self.hang_watch.0 {
             self.hang_watch = (self.frame_counter, self.step_counter);
         } else if self.step_counter - self.hang_watch.1 == self.hang_limit {
-            let mode = self.cpu.mode();
-            let regs: Vec<String> = (0..16u8).map(|r| format!("{:08x}", self.cpu.reg_get(mode, r))).collect();
-            warn!(
-                target: "EAPP",
-                "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
-                self.frame_counter,
-                self.hang_limit,
-                self.format_recent_pcs(),
-                regs.join(" ")
-            );
+            self.report_hang();
         }
         if self.bus.hw_dma_dirty
             && self.live_gl.is_some()
@@ -2194,6 +2191,30 @@ impl Eapp {
         {
             self.maybe_present_dma_frame();
         }
+        self.step_guest()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn report_hang(&mut self) {
+        {
+            let mode = self.cpu.mode();
+            let regs: Vec<String> = (0..16u8).map(|r| format!("{:08x}", self.cpu.reg_get(mode, r))).collect();
+            warn!(
+                target: "EAPP",
+                "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
+                self.frame_counter,
+                self.hang_limit,
+                self.format_recent_pcs(),
+                regs.join(" ")
+            );
+        }
+    }
+
+    /// One guest instruction: the bootstrap and import trampolines, the
+    /// per-PC hooks, then the CPU.
+    #[inline(always)]
+    fn step_guest(&mut self) -> FatalMemResult<()> {
         let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
         self.record_pc(pc);
         // Surface the current PC to the bus so write-watchpoint hits can be
@@ -2234,6 +2255,85 @@ impl Eapp {
         // fire makes every instruction cheaper (Spore draws in software and
         // runs ~9M instructions a frame).
         if self.step_hooks_live() {
+            self.run_step_hooks(pc);
+        }
+
+        let mut mem = MemoryAdapter::new(&mut self.bus);
+        self.cpu.step(&mut mem);
+        // Test before taking: moving the whole fault record out after every
+        // instruction stalls on store forwarding.
+        if mem.exception.is_none() && !self.cpu.semihost {
+            return Ok(());
+        }
+        let fault = mem.exception.take();
+        self.finish_step(pc, fault)
+    }
+
+    /// After an instruction that ran a semihosting SWI or faulted.
+    #[inline(never)]
+    fn finish_step(
+        &mut self,
+        pc: u32,
+        fault: Option<(crate::memory::MemAccess, MemException)>,
+    ) -> FatalMemResult<()> {
+        if self.cpu.semihost {
+            self.cpu.semihost = false;
+            self.handle_guest_svc(pc);
+        }
+        if let Some((access, e)) = fault {
+            return self.report_fault(access, e);
+        }
+        Ok(())
+    }
+
+    /// Run up to `budget` instructions of plain guest code without the
+    /// per-instruction bookkeeping `step` does, and return how many ran. It
+    /// stops before anything `step` acts on: the bootstrap and callback return
+    /// addresses, an import trampoline, the hang report, the DMA-present poll.
+    /// Returns 0 when per-instruction hooks or watchpoints are live, so the
+    /// caller steps one at a time.
+    #[inline(never)]
+    fn run_plain(&mut self, budget: u64) -> FatalMemResult<u64> {
+        if self.halted
+            || self.step_hooks_live()
+            || self.bus.watch.is_some()
+            || self.frame_counter != self.hang_watch.0
+        {
+            return Ok(0);
+        }
+        let hang_step = self.hang_watch.1.saturating_add(self.hang_limit);
+        let to_hang = hang_step.saturating_sub(self.step_counter + 1);
+        let to_poll = 10_000 - self.step_counter % 10_000 - 1;
+        let limit = budget.min(to_hang).min(to_poll);
+        let mut n = 0u64;
+        while n < limit {
+            let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+            if pc == BOOTSTRAP_RETURN_PC
+                || pc == GUEST_CALLBACK_RETURN_PC
+                || pc == 0
+                || pc.wrapping_sub(TRAMPOLINE_BASE) < self.trampoline_span
+            {
+                break;
+            }
+            self.record_pc(pc);
+            n += 1;
+            let mut mem = MemoryAdapter::new(&mut self.bus);
+            self.cpu.step(&mut mem);
+            if mem.exception.is_some() || self.cpu.semihost {
+                let fault = mem.exception.take();
+                self.step_counter += n;
+                self.finish_step(pc, fault)?;
+                return Ok(n);
+            }
+        }
+        self.step_counter += n;
+        Ok(n)
+    }
+
+    /// The per-PC title shims and diagnostics, kept out of `step` so the
+    /// per-instruction path stays small.
+    #[inline(never)]
+    fn run_step_hooks(&mut self, pc: u32) {
         // Tetris parsed-resource RE shim for AsyncFileIO:0 wav streaming.
         // Initiator-B (`0x1801fcc8`) calls AsyncFileIO:0, then immediately
         // writes `[request+4]=1` at `0x1801fd4c` to mark the request in-flight.
@@ -2487,16 +2587,11 @@ impl Eapp {
         self.maybe_trace_guest_pc(pc);
 
         self.maybe_patch_guest_state(pc);
-        }
+    }
 
-        let mut mem = MemoryAdapter::new(&mut self.bus);
-        self.cpu.step(&mut mem);
-        let fault = mem.exception.take();
-        if self.cpu.semihost {
-            self.cpu.semihost = false;
-            self.handle_guest_svc(pc);
-        }
-        if let Some((access, e)) = fault {
+    #[cold]
+    #[inline(never)]
+    fn report_fault(&mut self, access: crate::memory::MemAccess, e: MemException) -> FatalMemResult<()> {
             let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
             warn!(target: "EAPP", "recent pc trace: {}", self.format_recent_pcs());
             let mode = self.cpu.mode();
@@ -2613,7 +2708,6 @@ impl Eapp {
                     in_device: format!("eapp, {}", self.bus.probe(access.offset)),
                 },
             )?;
-        }
         Ok(())
     }
 
@@ -13912,6 +14006,7 @@ fn ranges_overlap(access_start: u32, access_len: u32, watch_start: u32, watch_en
 }
 
 impl Memory for EappBus {
+    #[inline]
     fn r32(&mut self, offset: u32) -> MemResult<u32> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -13967,6 +14062,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w32(&mut self, offset: u32, val: u32) -> MemResult<()> {
         self.record_watch_hit(4, offset, val);
         match offset {
@@ -14034,6 +14130,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn r8(&mut self, offset: u32) -> MemResult<u8> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -14083,6 +14180,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn r16(&mut self, offset: u32) -> MemResult<u16> {
         match offset {
             FILE_VMA_BASE..=u32::MAX if offset - FILE_VMA_BASE < self.image_len => {
@@ -14132,6 +14230,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w8(&mut self, offset: u32, val: u8) -> MemResult<()> {
         self.record_watch_hit(1, offset, val as u32);
         match offset {
@@ -14172,6 +14271,7 @@ impl Memory for EappBus {
         }
     }
 
+    #[inline]
     fn w16(&mut self, offset: u32, val: u16) -> MemResult<()> {
         self.record_watch_hit(2, offset, val as u32);
         match offset {
@@ -14216,7 +14316,14 @@ impl Memory for EappBus {
         self.r16(offset)
     }
 
+    /// Instruction fetch: game code lives in the image, so read it straight
+    /// from there (the same as `r32` when no read watchpoint is armed).
+    #[inline]
     fn x32(&mut self, offset: u32) -> MemResult<u32> {
+        let rel = offset.wrapping_sub(FILE_VMA_BASE);
+        if rel < self.image_len && self.watch_read_remaining == 0 {
+            return self.image.r32(rel);
+        }
         self.r32(offset)
     }
 }

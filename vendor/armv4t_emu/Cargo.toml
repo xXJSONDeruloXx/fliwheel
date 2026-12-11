@@ -16,6 +16,8 @@ categories = ["emulators"]
 default = []
 serde-serialize = ["serde", "serde-big-array"]
 advanced_disasm = ["capstone"]
+# Runs the upstream test programs in tests/data, which are not vendored.
+emutest = []
 
 [dependencies]
 log = "0.4"

@@ -569,6 +569,7 @@ mod test {
     macro_rules! emutest {
         ($name:ident, $mem_checks: expr) => {
             #[test]
+            #[cfg(feature = "emutest")]
             fn $name() {
                 use crate::{ExampleMem, Mode};
 

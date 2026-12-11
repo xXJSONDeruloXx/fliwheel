@@ -184,6 +184,7 @@ impl Cpu {
     ///
     /// As a testing convenience, this method returns false if a undefined
     /// instruction exception is triggered.
+    #[inline(always)]
     pub fn step(&mut self, mem: &mut impl Memory) -> bool {
         let mut mem = AlignmentWrapper::new(mem);
 

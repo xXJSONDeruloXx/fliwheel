@@ -58,6 +58,108 @@ const DECODE_KEY_MASK: u32 = 0x0ff0_00f0;
 /// `INST_MATCH_ORDER` whose pattern agrees with those bits.
 static DECODE_START: [u8; 4096] = decode_start_table();
 
+/// For each decoding key, the index in `INST_MATCH_ORDER` of the instruction
+/// when the key bits alone decide it (the first candidate's pattern tests no
+/// other bits), else `NO_EXACT`.
+static DECODE_EXACT: [u8; 4096] = decode_exact_table();
+const NO_EXACT: u8 = 0xff;
+
+/// The ARMv5TE patterns `execute_arm_v5` tests, as (mask, test).
+const V5_PATTERNS: [(u32, u32); 5] = [
+    (0x0fff_fff0, 0x012f_ff30), // BLX <Rm>
+    (0x0fff_0ff0, 0x016f_0f10), // CLZ
+    (0x0f90_0ff0, 0x0100_0050), // QADD and friends
+    (0x0f90_0090, 0x0100_0080), // the DSP multiplies
+    (0x0e10_00d0, 0x0000_00d0), // LDRD / STRD
+];
+
+/// Whether any ARMv5TE pattern agrees with a decoding key's bits.
+static V5_KEY: [bool; 4096] = v5_key_table();
+
+/// `COND_PASS[cond] >> (cpsr >> 28) & 1`: whether a condition holds for each
+/// NZCV value.
+static COND_PASS: [u16; 16] = cond_table();
+
+const fn key_bits(key: usize) -> u32 {
+    (((key as u32) >> 4) << 20) | (((key as u32) & 0xf) << 4)
+}
+
+const fn decode_exact_table() -> [u8; 4096] {
+    let mut table = [NO_EXACT; 4096];
+    let mut key = 0;
+    while key < 4096 {
+        let bits = key_bits(key);
+        let mut i = 0;
+        while i < INST_MATCH_ORDER.len() {
+            let (mask, test) = INST_MATCH_ORDER[i].pattern();
+            if (bits ^ test) & mask & DECODE_KEY_MASK == 0 {
+                if mask & !DECODE_KEY_MASK == 0 {
+                    table[key] = i as u8;
+                }
+                break;
+            }
+            i += 1;
+        }
+        key += 1;
+    }
+    table
+}
+
+const fn v5_key_table() -> [bool; 4096] {
+    let mut table = [false; 4096];
+    let mut key = 0;
+    while key < 4096 {
+        let bits = key_bits(key);
+        let mut i = 0;
+        while i < V5_PATTERNS.len() {
+            let (mask, test) = V5_PATTERNS[i];
+            if (bits ^ test) & mask & DECODE_KEY_MASK == 0 {
+                table[key] = true;
+            }
+            i += 1;
+        }
+        key += 1;
+    }
+    table
+}
+
+const fn cond_table() -> [u16; 16] {
+    let mut table = [0u16; 16];
+    let mut cond = 0;
+    while cond < 16 {
+        let mut flags = 0;
+        while flags < 16 {
+            let n = (flags >> 3) & 1 == 1;
+            let z = (flags >> 2) & 1 == 1;
+            let c = (flags >> 1) & 1 == 1;
+            let v = flags & 1 == 1;
+            let pass = match cond {
+                0x0 => z,
+                0x1 => !z,
+                0x2 => c,
+                0x3 => !c,
+                0x4 => n,
+                0x5 => !n,
+                0x6 => v,
+                0x7 => !v,
+                0x8 => c && !z,
+                0x9 => !c || z,
+                0xA => n == v,
+                0xB => n != v,
+                0xC => !z && n == v,
+                0xD => z || n != v,
+                _ => true,
+            };
+            if pass {
+                table[cond] |= 1 << flags;
+            }
+            flags += 1;
+        }
+        cond += 1;
+    }
+    table
+}
+
 const fn decode_start_table() -> [u8; 4096] {
     let mut table = [0u8; 4096];
     let mut key = 0;
@@ -104,12 +206,21 @@ impl Instruction {
         }
     }
 
+    #[inline(always)]
+    fn decode_key(inst: u32) -> usize {
+        (((inst >> 16) & 0xff0) | ((inst >> 4) & 0xf)) as usize
+    }
+
     #[inline]
     fn decode(inst: u32) -> Instruction {
+        let key = Self::decode_key(inst);
+        let exact = DECODE_EXACT[key];
+        if exact != NO_EXACT {
+            return INST_MATCH_ORDER[exact as usize];
+        }
         // Patterns before the table's start index cannot match these key
         // bits, so the scan below gives the same answer, usually first try.
-        let key = ((inst >> 16) & 0xff0) | ((inst >> 4) & 0xf);
-        let start = DECODE_START[key as usize] as usize;
+        let start = DECODE_START[key] as usize;
         for typ in INST_MATCH_ORDER[start..].iter() {
             let (mask, test) = typ.pattern();
             if inst.mask_match(mask, test) {
@@ -249,6 +360,7 @@ impl Cpu {
 
     /// Executes one instruction and returns whether the CPU should continue
     /// executing.
+    #[inline(always)]
     pub(crate) fn execute_arm(&mut self, mmu: &mut impl Memory) -> bool {
         let pc = self.reg[reg::PC];
         let inst = mmu.x32(pc);
@@ -299,14 +411,14 @@ impl Cpu {
             return true;
         }
 
-        if !cond_met(cond, cpsr) {
+        if (COND_PASS[cond as usize] >> (cpsr >> 28)) & 1 == 0 {
             if crate::trace_on() {
                 trace!("cond not met");
             }
             return true;
         }
 
-        if self.execute_arm_v5(inst, pc, mmu) {
+        if V5_KEY[Instruction::decode_key(inst)] && self.execute_arm_v5(inst, pc, mmu) {
             return true;
         }
 
@@ -811,6 +923,48 @@ impl Cpu {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    fn decode_by_scan(inst: u32) -> Instruction {
+        for typ in INST_MATCH_ORDER.iter() {
+            let (mask, test) = typ.pattern();
+            if (inst ^ test) & mask == 0 {
+                return *typ;
+            }
+        }
+        Instruction::Undefined
+    }
+
+    #[test]
+    fn decode_tables_agree_with_scan() {
+        let mut x: u32 = 0x1234_5678;
+        for i in 0..4_000_000u32 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            // Every key, with random other bits, and plain random words.
+            let inst = if i % 2 == 0 {
+                (x & !DECODE_KEY_MASK) | key_bits((i / 2) as usize % 4096)
+            } else {
+                x
+            };
+            assert_eq!(Instruction::decode(inst), decode_by_scan(inst), "{:#010x}", inst);
+            let v5 = V5_PATTERNS.iter().any(|&(m, t)| (inst ^ t) & m == 0);
+            if v5 {
+                assert!(V5_KEY[Instruction::decode_key(inst)], "{:#010x}", inst);
+            }
+        }
+    }
+
+    #[test]
+    fn cond_table_agrees() {
+        for cond in 0..16u32 {
+            for flags in 0..16u32 {
+                let cpsr = flags << 28;
+                assert_eq!((COND_PASS[cond as usize] >> (cpsr >> 28)) & 1 == 1, cond_met(cond, cpsr));
+            }
+        }
+    }
+
     #[test]
     #[rustfmt::skip]
     fn test_decode() {
@@ -869,6 +1023,7 @@ mod test {
     macro_rules! emutest {
         ($name:ident, $mem_checks: expr) => {
             #[test]
+            #[cfg(feature = "emutest")]
             fn $name() {
                 use crate::ExampleMem;
 
