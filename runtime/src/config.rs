@@ -27,6 +27,10 @@ pub struct Settings {
     /// Dual-screen handhelds: "auto" puts the wheel on the second screen, "off" keeps
     /// everything on one.
     pub dual: String,
+    /// A tick under the finger as the wheel turns, and a tap on each button press.
+    pub haptics: bool,
+    /// The Menu, Wheel-mode and Housing buttons on the device body.
+    pub show_buttons: bool,
     /// Keyboard bindings: wheel input name -> `KeyboardEvent.key` values.
     pub keys: HashMap<String, Vec<String>>,
     /// Wheel turn per gamepad shoulder press or keyboard turn key.
@@ -42,6 +46,8 @@ impl Default for Settings {
             lan: false,
             housing: "white".into(),
             dual: "auto".into(),
+            haptics: true,
+            show_buttons: true,
             keys: default_keys(),
             turn_step: 2.0,
             games: HashMap::new(),

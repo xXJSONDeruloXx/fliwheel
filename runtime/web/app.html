@@ -175,6 +175,8 @@ textarea { min-height: 90px; font-family: ui-monospace, Consolas, monospace; fon
       <h2 style="margin-top:0">Wheel</h2>
       <div class="row"><span class="grow">Turn per key press or shoulder button</span>
         <div class="seg" id="turnstep" style="width:220px"><button data-v="1">Fine</button><button data-v="2">Normal</button><button data-v="4">Fast</button></div></div>
+      <div class="row"><span class="grow">Haptics: a tick as the wheel turns and a tap on each button (phones and handhelds)</span><label class="toggle"><input type="checkbox" id="haptics"></label></div>
+      <div class="row"><span class="grow">Show the Menu, Wheel and Housing buttons on the device (the pause menu works either way: Esc, Start, or a two-finger tap)</span><label class="toggle"><input type="checkbox" id="showbtns"></label></div>
       <div class="row"><span class="grow">On a phone in landscape, put the wheel on the left</span><label class="toggle"><input type="checkbox" id="lefty"></label></div>
     </div>
   </section>
@@ -379,6 +381,8 @@ function drawControls() {
   $("binds").querySelectorAll("button").forEach((b) => b.onclick = () => { listening = listening === b.dataset.b ? null : b.dataset.b; drawControls(); });
   document.querySelectorAll("#turnstep button").forEach((b) => b.classList.toggle("on", +b.dataset.v === (settings.turn_step || 2)));
   $("lefty").checked = localStorage.lefty === "1";
+  $("haptics").checked = settings.haptics !== false;
+  $("showbtns").checked = settings.show_buttons !== false;
   const pads = allPads();
   if (pads.length) $("pads").innerHTML = pads.map((p) => `<div class="ok">● ${esc(p.id)}</div>`).join("");
 }
@@ -397,6 +401,8 @@ addEventListener("keydown", (e) => {
 $("kreset").onclick = async () => { await api("/api/settings", { keys: null }); await loadSettings(); drawControls(); };
 document.querySelectorAll("#turnstep button").forEach((b) => b.onclick = () => { saveSettings({ turn_step: +b.dataset.v }); drawControls(); });
 $("lefty").onchange = (e) => { localStorage.lefty = e.target.checked ? "1" : "0"; };
+$("haptics").onchange = (e) => { saveSettings({ haptics: e.target.checked }); if (e.target.checked && window.FliwheelNative) window.FliwheelNative.haptic("press"); };
+$("showbtns").onchange = (e) => saveSettings({ show_buttons: e.target.checked });
 addEventListener("gamepadconnected", (e) => { toast("Controller connected: " + e.gamepad.id.split("(")[0]); if ($("v-controls").classList.contains("on")) drawControls(); });
 
 // ---------- settings ----------

@@ -5,6 +5,9 @@ import android.app.Presentation
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -63,6 +66,14 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private fun vibrator(): Vibrator? =
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+    } else {
+      @Suppress("DEPRECATION")
+      getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    }
+
   private fun secondDisplay(): Display? {
     val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     val mine = window.decorView.display?.displayId ?: Display.DEFAULT_DISPLAY
@@ -91,6 +102,19 @@ class MainActivity : TauriActivity() {
         wheel?.dismiss()
         wheel = null
       }
+    }
+
+    /** "tick" as the wheel turns, "press" for a button. */
+    @JavascriptInterface
+    fun haptic(kind: String) {
+      val v = vibrator() ?: return
+      if (!v.hasVibrator()) return
+      val effect = if (android.os.Build.VERSION.SDK_INT >= 29) {
+        VibrationEffect.createPredefined(if (kind == "tick") VibrationEffect.EFFECT_TICK else VibrationEffect.EFFECT_CLICK)
+      } else {
+        VibrationEffect.createOneShot(if (kind == "tick") 6L else 14L, VibrationEffect.DEFAULT_AMPLITUDE)
+      }
+      v.vibrate(effect)
     }
 
     /** The wheel screen's menu button: open the game's pause menu. */

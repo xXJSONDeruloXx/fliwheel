@@ -1,15 +1,13 @@
 name: Release
 
-# Push a tag like v1.0.0 to build the desktop installers and attach them to that tag's
-# GitHub release. The Android APK is signed locally (scripts/release/android.sh) and
-# attached to the same release, so no signing key lives in CI.
+# Push a tag like v1.0.0 (or run it by hand) to build the desktop installers. They are
+# uploaded as this run's artifacts; the release itself, with the locally signed Android
+# APK (scripts/release/android.sh), is published from a maintainer's machine:
+#   gh run download <run> -D dist && gh release create v1.0.0 dist/*/* fliwheel.apk
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   desktop:
@@ -18,11 +16,17 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            name: windows
             args: ""
+            bundle: target/release/bundle
           - os: macos-latest
+            name: macos
             args: "--target universal-apple-darwin"
+            bundle: target/universal-apple-darwin/release/bundle
           - os: ubuntu-22.04
+            name: linux
             args: ""
+            bundle: target/release/bundle
     runs-on: ${{ matrix.os }}
     env:
       # The workspace keeps debug info in release builds for profiling; installers do not want it.
@@ -45,15 +49,17 @@ jobs:
         working-directory: app
       - name: Runtime tests
         run: cargo test --release -p fliwheel-runtime
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build installers
+        working-directory: app
+        run: npx tauri build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
         with:
-          projectPath: app
-          tauriScript: npx tauri
-          args: ${{ matrix.args }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: "fliwheel ${{ github.ref_name }}"
-          releaseBody: "See the README for setup. The Android APK is attached below; macOS builds are not notarised (right-click the app and choose Open the first time)."
-          releaseDraft: false
-          prerelease: false
+          name: fliwheel-${{ matrix.name }}
+          path: |
+            ${{ matrix.bundle }}/msi/*.msi
+            ${{ matrix.bundle }}/nsis/*.exe
+            ${{ matrix.bundle }}/dmg/*.dmg
+            ${{ matrix.bundle }}/appimage/*.AppImage
+            ${{ matrix.bundle }}/deb/*.deb
+            ${{ matrix.bundle }}/rpm/*.rpm
+          if-no-files-found: error

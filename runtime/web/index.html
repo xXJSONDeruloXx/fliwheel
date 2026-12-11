@@ -74,14 +74,24 @@
   #wheel.pressed-top .lbl.top, #wheel.pressed-bot .lbl.bot, #wheel.pressed-lft .lbl.lft, #wheel.pressed-rgt .lbl.rgt { color: #3b82f6; }
   #wheel.pressed-top .lbl.top svg, #wheel.pressed-bot .lbl.bot svg, #wheel.pressed-lft .lbl.lft svg, #wheel.pressed-rgt .lbl.rgt svg { fill: #3b82f6; }
 
-  /* Corner controls outside the device. */
-  .pill { position: fixed; top: calc(env(safe-area-inset-top) + 10px); z-index: 5; font-size: 14px; color: #e8eaed; padding: 7px 13px;
-    border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(6px); }
-  #back { left: 12px; display: none; }
-  #skin { right: 12px; }
-  #mode { right: 58px; display: none; }
-  #mode.touch { background: rgba(59,130,246,.55); border-color: rgba(147,197,253,.6); }
-  .pill { cursor: pointer; }
+  /* Menu, wheel-mode and housing buttons: on the device body below the wheel. */
+  #pills { position: absolute; left: 6%; right: 6%; bottom: 1.6%; display: flex; justify-content: space-between; align-items: center;
+    z-index: 5; pointer-events: none; transition: opacity .3s; }
+  #pills .grp { display: flex; gap: 6px; margin-left: auto; }
+  .pill { pointer-events: auto; cursor: pointer; font-size: min(3.1vw, 1.75vh); color: var(--label); padding: .45em 1em; border-radius: 999px;
+    background: rgba(0,0,0,.05); border: 1px solid rgba(0,0,0,.1); font-weight: 600; white-space: nowrap; }
+  #ipod.black .pill { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.14); }
+  #back, #mode { display: none; }
+  #mode.touch { background: rgba(59,130,246,.85); border-color: rgba(59,130,246,.9); color: #fff; }
+  body.nobuttons #pills { display: none; }
+  /* Screen only: no body, so along the window's top edge, fading when idle. */
+  body.screen #pills { position: fixed; left: 12px; right: 12px; bottom: auto; top: calc(env(safe-area-inset-top) + 10px); }
+  body.screen .pill { font-size: 14px; color: #e8eaed; background: rgba(20,22,26,.6); border-color: rgba(255,255,255,.18); }
+  body.screen.idle #pills { opacity: 0; }
+  /* Landscape: under the wheel, in the body's right-hand column. */
+  body.land #pills { left: auto; right: 4vh; bottom: 2.4vh; width: min(78vh, calc(96vw - (92vh - 6vh) * 4 / 3 - 10vh)); }
+  body.land .pill { font-size: 1.9vh; }
+  body.land.lefty #pills { right: auto; left: 4vh; }
 
   /* App mode: no in-screen game list; housing options. */
   body.app #menu { display: none; }
@@ -121,20 +131,21 @@
   body.wheelonly #wheel { top: 50%; width: min(86vh, 86vw); }
   body.wheelonly .lbl { font-size: min(5vh, 5vw); }
   body.wheelonly .lbl svg { width: min(8vh, 8vw); }
-  body.dual #wheel { display: none !important; }
+  body.dual #wheel, body.dual #pills { display: none !important; }
+  body.wheelonly .pill { font-size: 2.8vh; padding: .5em 1.2em; }
+  body.wheelonly #pills { bottom: 3vh; left: 4vw; right: 4vw; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 11; background: rgba(20,22,26,.9);
     color: #eef1f4; padding: 9px 16px; border-radius: 999px; font-size: 14px; display: none; }
 </style>
 </head>
 <body>
-<div class="pill" id="back">◀ Games</div>
-<div class="pill" id="skin">◐</div>
-<div class="pill" id="mode">Wheel: Press</div>
 <div id="pause" role="dialog" aria-label="Paused"><div class="box">
   <h2 id="ptitle">Paused</h2>
   <button id="p-resume">Resume <small>Esc · Start</small></button>
   <button id="p-wheel">Wheel: Press</button>
   <button id="p-housing">Housing: White</button>
+  <button id="p-buttons">Buttons on the device: Shown</button>
+  <button id="p-haptics">Haptics: On</button>
   <button id="p-restart">Restart game</button>
   <button id="p-quit">Quit to library</button>
 </div></div>
@@ -159,6 +170,11 @@
       <div class="lbl rgt"><svg viewBox="0 0 40 20"><path d="M20 10 6 2v16zM34 10 20 2v16zM35 2h3v16h-3z"/></svg></div>
       <div class="lbl bot"><svg viewBox="0 0 40 20"><path d="M4 2l14 8-14 8zM24 2h4v16h-4zM32 2h4v16h-4z"/></svg></div>
       <div id="center"></div>
+    </div>
+    <!-- On the device body under the wheel (the window's top edge in screen-only). -->
+    <div id="pills">
+      <div class="pill" id="back">◀ Games</div>
+      <span class="grp"><div class="pill" id="mode">Wheel: Press</div><div class="pill" id="skin" title="Housing">◐</div></span>
     </div>
   </div>
 </div>
@@ -199,6 +215,37 @@ function toggleWheelMode() {
   showMode(); toast(next === "touch" ? "Wheel: Touch (finger position)" : "Wheel: Press (buttons and scrolling)");
 }
 $("mode").addEventListener("click", toggleWheelMode);
+// ---------- haptics and the on-device buttons ----------
+// Android's own haptics through the app when it is there (no vibrate permission, and
+// they follow the system's touch-feedback strength), else the Vibration API (Android
+// browsers; iOS Safari has none).
+function haptic(kind) {
+  if (settings.haptics === false) return;
+  try {
+    if (NATIVE && NATIVE.haptic) NATIVE.haptic(kind);
+    else if (navigator.vibrate) navigator.vibrate(kind === "tick" ? 6 : 14);
+  } catch (e) {}
+}
+function applyPrefs() {
+  document.body.classList.toggle("nobuttons", settings.show_buttons === false);
+  $("p-buttons").textContent = "Buttons on the device: " + (settings.show_buttons === false ? "Hidden" : "Shown");
+  $("p-haptics").textContent = "Haptics: " + (settings.haptics === false ? "Off" : "On");
+}
+function savePref(patch) {
+  Object.assign(settings, patch);
+  if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify(patch) });
+  else for (const k in patch) localStorage["pref:" + k] = JSON.stringify(patch[k]);
+  applyPrefs();
+}
+// Screen only: the buttons along the top fade out while nothing moves.
+let idleTimer = 0;
+function wake() {
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (mode === "game") document.body.classList.add("idle"); }, 2500);
+}
+addEventListener("pointermove", wake);
+addEventListener("pointerdown", wake);
 function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = "none", 1800); }
 
 // ---------- housing ----------
@@ -246,6 +293,8 @@ function focusPause() { pauseButtons().forEach((b, i) => b.classList.toggle("f",
 $("p-resume").addEventListener("click", () => setPaused(false));
 $("p-wheel").addEventListener("click", toggleWheelMode);
 $("p-housing").addEventListener("click", cycleHousing);
+$("p-buttons").addEventListener("click", () => savePref({ show_buttons: settings.show_buttons === false }));
+$("p-haptics").addEventListener("click", () => { savePref({ haptics: settings.haptics === false }); haptic("press"); });
 $("p-restart").addEventListener("click", async () => { setPaused(false); await launch(true); });
 $("p-quit").addEventListener("click", () => exitGame());
 
@@ -315,7 +364,7 @@ async function loadGames() {
     // The app's library chose the game: start it straight away.
     document.body.classList.add("app");
     try { Object.assign(settings, await (await fetch("/api/settings")).json()); } catch (e) {}
-    applyHousing();
+    applyHousing(); applyPrefs();
     const i = games.findIndex((g) => g.id === QS.get("id"));
     if (i < 0) { location.href = "/"; return; }
     sel = i; if (QS.get("p")) plat[games[i].id] = +QS.get("p");
@@ -330,7 +379,8 @@ async function loadGames() {
     return;
   }
   settings.housing = HOUSINGS.includes(localStorage.skin) ? localStorage.skin : (localStorage.skin === "b" ? "black" : "white");
-  applyHousing();
+  for (const k of ["haptics", "show_buttons"]) { try { const v = localStorage["pref:" + k]; if (v !== undefined) settings[k] = JSON.parse(v); } catch (e) {} }
+  applyHousing(); applyPrefs();
   const rows = $("rows"); rows.innerHTML = "";
   games.forEach((g, i) => {
     const d = document.createElement("div");
@@ -394,6 +444,7 @@ function enterGame(g) {
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode();
   if (APP) { $("back").textContent = "❚❚ Menu"; $("ptitle").textContent = g.title; }
+  wake();
   if (APP && !WHEELONLY && NATIVE && settings.dual !== "off" && NATIVE.hasSecondDisplay()) {
     document.body.classList.add("dual", "screen");
     NATIVE.showWheel(`${location.origin}/play?wheelonly=1&id=${encodeURIComponent(g.id)}`);
@@ -469,6 +520,7 @@ function touchPos(ang) { // 0 = right, 64 = top, counter-clockwise, as the iPod 
   let a = -ang; if (a < 0) a += 360; return Math.round(a / 360 * 256) & 255;
 }
 function pressButton(name, down) {
+  if (down) haptic("press");
   wheel.classList.toggle("pressed-" + CLASS[name], down);
   if (mode === "game") { send({ k: name, d: down }); return; }
   if (!down) return;
@@ -484,6 +536,7 @@ wheel.addEventListener("pointerdown", (e) => {
   if (mode === "game" && touchMode()) {
     // Touch mode: report where the finger rests, refreshed while it stays
     // (each report lasts a few frames), and never press a button.
+    haptic("tick");
     finger = { id: e.pointerId, last: ang, touch: true,
       timer: setInterval(() => { if (finger) send({ t: touchPos(finger.last) }); }, 60) };
     send({ t: touchPos(ang) });
@@ -499,6 +552,9 @@ wheel.addEventListener("pointermove", (e) => {
   const { ang } = geo(e);
   let d = ang - finger.last; if (d > 180) d -= 360; if (d < -180) d += 360;
   finger.last = ang;
+  // A tick every 15 degrees of travel, like the real wheel's clicker.
+  finger.travel = (finger.travel || 0) + Math.abs(d);
+  if (finger.travel >= 15 && (finger.touch || finger.rotating || finger.total + Math.abs(d) > 9)) { finger.travel %= 15; haptic("tick"); }
   if (finger.touch) { send({ t: touchPos(ang) }); send({ w: d / 7.5 }); return; }
   finger.total += Math.abs(d);
   if (!finger.rotating && finger.total > 9 && !finger.held) { finger.rotating = true; clearTimeout(finger.timer); }
@@ -525,7 +581,7 @@ wheel.addEventListener("pointerup", endFinger);
 wheel.addEventListener("pointercancel", endFinger);
 center.addEventListener("pointerdown", (e) => {
   e.stopPropagation(); e.preventDefault(); unlockAudio();
-  center.setPointerCapture(e.pointerId); center.classList.add("down");
+  center.setPointerCapture(e.pointerId); center.classList.add("down"); haptic("press");
   if (mode === "game") hold("action", true); else launch();
 });
 const centerUp = () => { center.classList.remove("down"); if (mode === "game") hold("action", false); };
