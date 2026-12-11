@@ -101,6 +101,8 @@ pub(super) struct RetailGl {
     pub no_modulate: bool,
     pub ignore_colour_key: bool,
     pub additive_pipes: HashSet<u32>,
+    /// Each paletted texture's indices, for palette-only re-uploads.
+    paletted_indices: HashMap<u32, (usize, usize, Vec<u8>)>,
     pub draws_this_frame: usize,
     pub frames_presented: u64,
     /// `FLIWHEEL_RETAIL_GL_TRACE`: log every draw to stderr.
@@ -131,6 +133,7 @@ impl RetailGl {
             no_modulate: true,
             ignore_colour_key: false,
             additive_pipes: HashSet::new(),
+            paletted_indices: HashMap::new(),
             draws_this_frame: 0,
             frames_presented: 0,
             trace: std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE").is_some(),
@@ -191,7 +194,19 @@ impl RetailGl {
                 let w = regs[3] as usize;
                 let h = mem.read32(sp) as usize;
                 let data = mem.read32(sp.wrapping_add(12));
-                self.upload_paletted(mem, w, h, data, regs[2]);
+                if self.trace {
+                    eprintln!(
+                        "GLTRACE compressed level={} {}x{} border={} size={} data={:#x}",
+                        regs[1] as i32,
+                        w,
+                        h,
+                        mem.read32(sp.wrapping_add(4)),
+                        mem.read32(sp.wrapping_add(8)),
+                        data
+                    );
+                }
+                let image_size = mem.read32(sp.wrapping_add(8));
+                self.upload_paletted(mem, w, h, data, regs[2], image_size);
                 0
             }
             21 => {
@@ -506,6 +521,7 @@ impl RetailGl {
         h: usize,
         data: u32,
         ifmt: u32,
+        image_size: u32,
     ) {
         if w == 0 || h == 0 || w > 2048 || h > 2048 {
             return;
@@ -563,20 +579,32 @@ impl RetailGl {
             })
             .collect();
         let base = data + (entries * entry) as u32;
+        // An upload whose size is the palette alone replaces only the
+        // palette and keeps the texture's indices: Sonic animates its water
+        // and scenery this way every frame.
+        let palette_only = image_size as usize == entries * entry;
+        let indices: Vec<u8> = match self.paletted_indices.get(&self.bound_texture) {
+            Some((pw, ph, idx)) if palette_only && *pw == w && *ph == h => idx.clone(),
+            _ => (0..w * h)
+                .map(|i| {
+                    if four_bit {
+                        let byte = mem.read8(base + (i / 2) as u32);
+                        if i % 2 == 0 {
+                            byte >> 4
+                        } else {
+                            byte & 0xf
+                        }
+                    } else {
+                        mem.read8(base + i as u32)
+                    }
+                })
+                .collect(),
+        };
         let mut rgba = Vec::with_capacity(w * h * 4);
-        for i in 0..w * h {
-            let index = if four_bit {
-                let byte = mem.read8(base + (i / 2) as u32);
-                if i % 2 == 0 {
-                    byte >> 4
-                } else {
-                    byte & 0xf
-                }
-            } else {
-                mem.read8(base + i as u32)
-            };
+        for &index in &indices {
             rgba.extend_from_slice(&palette[index as usize]);
         }
+        self.paletted_indices.insert(self.bound_texture, (w, h, indices));
         dump_texture(self.bound_texture, w, h, &rgba);
         self.textures.insert(
             self.bound_texture,
