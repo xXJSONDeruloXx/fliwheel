@@ -264,7 +264,20 @@ impl Eapp {
             }
             ("Audio", 19) => self.handle_audio_import(45, pc, lr, args),
             ("Audio", 1) => self.handle_audio_import(48, pc, lr, args),
-            ("Audio", 28) => self.handle_audio_import(47, pc, lr, args),
+            // #28: index of the now-playing entry, -1 when the player is
+            // stopped (Chess `0x180359b8` and Spore `0x18050afc` test it
+            // against the list length and against -1).
+            ("Audio", 28) => {
+                if self.handle_audio_import(47, pc, lr, args) == 0 {
+                    u32::MAX
+                } else {
+                    self.now_playing_index.map_or(u32::MAX, |i| i as u32)
+                }
+            }
+            // #47 / #48: the iPod volume and its maximum. Spore scales its
+            // effects by `#47 * 0xffff / #48` (`0x18004e64`); 0 / 0 divided
+            // by zero.
+            ("Audio", 47) | ("Audio", 48) => 100,
             // Read from Wonder Blocks' player wrappers (`0x18006f10`..
             // `0x180071d4`, the stub table is in ordinal order): #29 counts
             // the now-playing list around each #14 add and calls the add
