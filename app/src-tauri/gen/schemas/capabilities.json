@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"The library window loads the local server's page and needs no Tauri commands.","local":true,"windows":["main"],"permissions":["core:default"]}}

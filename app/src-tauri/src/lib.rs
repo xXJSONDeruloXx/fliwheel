@@ -1,0 +1,89 @@
+//! The fliwheel app: the runtime's server in this process, its library page in a native
+//! window (desktop) or the whole screen (Android).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use fliwheel_runtime::server::{self, FolderPicker, Options, Running};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// Settings, keys, imported games and caches.
+fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(mobile)]
+    {
+        Ok(app.path().app_data_dir()?)
+    }
+    #[cfg(desktop)]
+    {
+        // The same folder the command-line tools use (%APPDATA%\fliwheel, ~/.local/share/fliwheel,
+        // ~/Library/Application Support/fliwheel), so an existing keys.txt is found.
+        Ok(app.path().data_dir()?.join("fliwheel"))
+    }
+}
+
+/// Folders scanned besides the player's own.
+fn extra_folders(app: &tauri::App) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    #[cfg(target_os = "android")]
+    {
+        // The app's folder in shared storage: games copied there over USB appear in the
+        // library without any permission prompt.
+        let dir = PathBuf::from(format!("/storage/emulated/0/Android/data/{}/files/games", app.config().identifier));
+        if std::fs::create_dir_all(&dir).is_ok() {
+            v.push(dir);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    v
+}
+
+#[cfg(desktop)]
+fn folder_picker(app: &tauri::App) -> Option<FolderPicker> {
+    use tauri_plugin_dialog::DialogExt;
+    let handle = app.handle().clone();
+    Some(Arc::new(move || {
+        handle.dialog().file().set_title("Choose a folder of games").blocking_pick_folder().and_then(|p| p.into_path().ok())
+    }))
+}
+
+#[cfg(mobile)]
+fn folder_picker(_app: &tauri::App) -> Option<FolderPicker> {
+    None
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(target_os = "android")]
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("fliwheel"));
+    #[cfg(not(target_os = "android"))]
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("fliwheel_runtime=info")).try_init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = data_dir(app)?;
+            let lan = fliwheel_runtime::config::load(&data_dir).lan;
+            let running: Running = server::start(Options {
+                data_dir,
+                bind: if lan { "0.0.0.0" } else { "127.0.0.1" }.into(),
+                http_port: if lan { 8080 } else { 0 },
+                extra_folders: extra_folders(app),
+                app: true,
+                pick_folder: folder_picker(app),
+            })?;
+            let url = format!("http://127.0.0.1:{}/", running.http_port);
+            log::info!("library at {}", url);
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?));
+            #[cfg(desktop)]
+            let builder = builder.title("fliwheel").inner_size(1120.0, 780.0).min_inner_size(420.0, 520.0);
+            // Games start their music without a click of their own.
+            #[cfg(windows)]
+            let builder = builder.additional_browser_args("--autoplay-policy=no-user-gesture-required");
+            builder.build()?;
+            app.manage(running);
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running fliwheel");
+}
