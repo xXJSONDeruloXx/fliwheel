@@ -1208,7 +1208,7 @@ impl RetailGl {
                 // items, the name being typed); no title seen uses it with
                 // an unrelated register.
                 if self.modulate != [1.0; 4]
-                    && (!self.no_modulate || self.pipeline == 16 || (tex_alpha_only && !colour_array))
+                    && (!self.no_modulate || matches!(self.pipeline, 10 | 16) || (tex_alpha_only && !colour_array))
                 {
                     for (v, m) in rgb.iter_mut().zip(&self.modulate) {
                         *v = (*v as f32 * m).round().clamp(0.0, 255.0) as u8;
