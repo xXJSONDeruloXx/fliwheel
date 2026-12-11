@@ -12,8 +12,8 @@ the iPod with video) and, for 49 of the 63 titles, a **nano** build
 table and is compiled for ARMv5. fliwheel runs both; select the nano build
 with `FLIWHEEL_PLATFORM=2`.
 
-**5G builds:** all 63 launch; **56 reach real gameplay**, 3 get partway and
-4 do not work yet. **nano builds:** support is new (2026-12-10); all 49 are
+**5G builds:** all 63 launch; **56 reach real gameplay**, 4 get partway and
+3 do not work yet. **nano builds:** support is new (2026-12-10); all 49 are
 tested and **all 49 reach real gameplay**. Each card below shows
 the 5G screenshot and, where tested, the nano one; every screenshot is a
 frame fliwheel rendered itself.
@@ -52,21 +52,21 @@ The 5G build reaches real gameplay.
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/21002.png" width="150" alt="Chess and Backgammon Classics 5G"> <img src="docs/images/games/21002_nano.png" width="150" alt="Chess and Backgammon Classics nano"><br><b>Chess and Backgammon Classics</b> <code>21002</code><br><sub><b>5G:</b> Board vs CPU, clocks<br><b>nano:</b> playable, Chess board vs CPU</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/22012.png" width="150" alt="UNO 5G"> <img src="docs/images/games/22012_nano.png" width="150" alt="UNO nano"><br><b>UNO</b> <code>22012</code><br><sub><b>5G:</b> Card table, hands<br><b>nano:</b> playable, Card table</sub></td></tr>
 </table>
 
-### Partial (3)
+### Partial (4)
 
 Boots into menus or a first scene, with a rendering or input gap before full play.
 
 <table>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/14008.png" width="150" alt="Tamagotchi Round the World 5G"> <img src="docs/images/games/14008_nano.png" width="150" alt="Tamagotchi Round the World nano"><br><b>Tamagotchi Round the World</b> <code>14008</code><br><sub><b>5G:</b> Mission 1; mission scene partly corrupt<br><b>nano:</b> playable, Mission 1</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/66666.png" width="150" alt="Tetris 1.0 5G"><br><b>Tetris 1.0</b> <code>66666</code><br><sub><b>5G:</b> Name entry (live GL); wheel input not taken<br><b>nano:</b> no nano build</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/15010.png" width="150" alt="Spore Origins 5G"> <img src="docs/images/games/15010_nano.png" width="150" alt="Spore Origins nano"><br><b>Spore Origins</b> <code>15010</code><br><sub><b>5G:</b> Cell stage, garbled text<br><b>nano:</b> playable, Primordial Ooze, tutorial</sub></td></tr>
+<tr><td align="center" valign="top" width="33%"><img src="docs/images/games/22018.png" width="150" alt="Real Soccer 2009 5G"> <img src="docs/images/games/22018_nano.png" width="150" alt="Real Soccer 2009 nano"><br><b>Real Soccer 2009</b> <code>22018</code><br><sub><b>5G:</b> Match running; pitch washed out<br><b>nano:</b> playable, Kick-off, formation</sub></td></tr>
 </table>
 
-### Not working (4)
+### Not working (3)
 
 Blank, stuck, corrupt or faulting.
 
 <table>
 <tr><td align="center" valign="top" width="33%"><img src="docs/images/games/12104.png" width="150" alt="Peggle 1.1 5G"> <img src="docs/images/games/12104_nano.png" width="150" alt="Peggle 1.1 nano"><br><b>Peggle 1.1</b> <code>12104</code><br><sub><b>5G:</b> Dark-blue tint, no board<br><b>nano:</b> playable, Stage one, pegs</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/18000.png" width="150" alt="Sonic The Hedgehog 5G"> <img src="docs/images/games/18000_nano.png" width="150" alt="Sonic The Hedgehog nano"><br><b>Sonic The Hedgehog</b> <code>18000</code><br><sub><b>5G:</b> Scanline noise<br><b>nano:</b> playable, Green Hill, tutorial</sub></td><td align="center" valign="top" width="33%"><img src="docs/images/games/21004.png" width="150" alt="Block Breaker Deluxe 5G"> <img src="docs/images/games/21004_nano.png" width="150" alt="Block Breaker Deluxe nano"><br><b>Block Breaker Deluxe</b> <code>21004</code><br><sub><b>5G:</b> Mostly black play field<br><b>nano:</b> playable, Bricks, ball, bonuses</sub></td></tr>
-<tr><td align="center" valign="top" width="33%"><img src="docs/images/games/22018.png" width="150" alt="Real Soccer 2009 5G"> <img src="docs/images/games/22018_nano.png" width="150" alt="Real Soccer 2009 nano"><br><b>Real Soccer 2009</b> <code>22018</code><br><sub><b>5G:</b> White-washed title, no progress<br><b>nano:</b> playable, Kick-off, formation</sub></td></tr>
 </table>
 
 ## Quick start
