@@ -23,9 +23,10 @@
     background: linear-gradient(160deg, var(--shell-a), var(--shell-b));
     border-radius: 7% / 4.2%; box-shadow: 0 0 0 1.5px var(--shell-edge) inset, 0 18px 50px rgba(0,0,0,.55), 0 2px 0 #fff inset; }
   #ipod.black { --shell-a: #3b3d41; --shell-b: #1d1e21; --shell-edge: #111; --wheel: #2a2b2e; --wheel-edge: #121314; --label: #c9cbce; }
-  #bezel { position: absolute; left: 7.5%; right: 7.5%; top: 5.5%; aspect-ratio: 4 / 3; background: #0d0e10;
+  #bezel { position: absolute; left: 7.5%; right: 7.5%; top: 5.5%; background: #0d0e10;
     border-radius: 3%; padding: 2.2%; box-shadow: 0 1px 0 rgba(255,255,255,.6), 0 0 0 1px rgba(0,0,0,.4) inset; }
-  #screen { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 1.5%; background: #000; }
+  /* The game's 320x240 screen at exactly 4:3; the bezel wraps around it. */
+  #screen { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 1.5%; background: #000; }
   canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
   #glare { position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(155deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 42%); }
