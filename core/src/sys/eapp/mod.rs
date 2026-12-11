@@ -8490,9 +8490,6 @@ impl Eapp {
                     args[1]
                 };
                 self.audio_fields.insert((args[0], offset), value);
-                if ordinal == 17 && value == 1 && !self.has_title_sfx_path() {
-                    self.play_generic_pcm_voice(args[0]);
-                }
                 0
             }
             7 => {
@@ -8647,6 +8644,11 @@ impl Eapp {
                             );
                         }
                     }
+                } else if !self.has_title_sfx_path() {
+                    // Generic titles: `#2(source, ...)` plays the samples the
+                    // source was given with `#7` (Peggle `#2(25, 1, 0x3fff)`).
+                    // `#17(source, 1)` only marks a source ready at load.
+                    self.play_generic_pcm_voice(args[0]);
                 }
                 0
             }
@@ -11678,15 +11680,28 @@ impl Eapp {
     fn play_generic_pcm_voice(&mut self, voice: u32) {
         let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
         let (Some(ptr), Some(len)) = (field(self, 0x100), field(self, 0x104)) else { return };
-        let rate = field(self, 0x10).filter(|r| (4000..=96_000).contains(r)).unwrap_or(22_050);
+        let base_rate = field(self, 0x10).filter(|r| (4000..=96_000).contains(r)).unwrap_or(22_050);
+        // `#15` is a signed pitch offset in 1/1024ths of the sample rate:
+        // Peggle raises each successive peg hit a semitone (-471, -439, -406
+        // ... step by a factor of 1.058).
+        let pitch = field(self, 0x20).map(|v| v as i32).filter(|v| (-1000..=4096).contains(v)).unwrap_or(0);
+        let rate = ((base_rate as i64 * (1024 + pitch as i64)) / 1024).clamp(2000, 192_000) as u32;
+        // `#13` is the volume, 0x7fff for full.
+        let volume = field(self, 0x1c).map(|v| v.min(0x7fff)).unwrap_or(0x7fff);
         let channels = field(self, 0x14).filter(|c| (1..=2).contains(c)).unwrap_or(1);
         let bits = field(self, 0x18).filter(|b| *b == 8 || *b == 16).unwrap_or(16);
         if ptr == 0 || len == 0 || len > 8 << 20 {
             return;
         }
-        let Some(data) = self.read_guest_bytes(ptr, len as usize) else { return };
+        let Some(mut data) = self.read_guest_bytes(ptr, len as usize) else { return };
+        if volume < 0x7fff && bits == 16 {
+            for s in data.chunks_exact_mut(2) {
+                let v = i16::from_le_bytes([s[0], s[1]]) as i32 * volume as i32 / 0x7fff;
+                s.copy_from_slice(&(v as i16).to_le_bytes());
+            }
+        }
         let mut hasher = DefaultHasher::new();
-        (rate, channels, bits).hash(&mut hasher);
+        (rate, channels, bits, volume).hash(&mut hasher);
         data.hash(&mut hasher);
         let dir = std::env::temp_dir().join("fliwheel_pcm");
         let path = dir.join(format!("{:016x}.wav", hasher.finish()));

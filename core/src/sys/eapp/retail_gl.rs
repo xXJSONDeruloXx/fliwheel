@@ -132,7 +132,10 @@ impl RetailGl {
             // Tetris and Zuma are unchanged. What location 4 means is open.
             no_modulate: true,
             ignore_colour_key: false,
-            additive_pipes: HashSet::new(),
+            // Built-in pipeline 17 adds its texture (times the colour
+            // register) onto the frame: Peggle's peg glows and score sparks
+            // are black-backed sprites that only brighten what is under them.
+            additive_pipes: [17u32].iter().copied().collect(),
             paletted_indices: HashMap::new(),
             draws_this_frame: 0,
             frames_presented: 0,
@@ -948,7 +951,7 @@ impl RetailGl {
         // The texture-only pipelines read no colour attribute: Peggle leaves
         // a dark-blue colour array enabled from its background gradient, and
         // honouring it tinted every sprite drawn after.
-        let has_colour = self.has_attr(2) && !matches!(self.pipeline, 8 | 13 | 14 | 16 | 18 | 39);
+        let has_colour = self.has_attr(2) && !matches!(self.pipeline, 8 | 13 | 14 | 16 | 17 | 18 | 21 | 39);
         // A four-component colour array carries alpha (iQuiz fades its
         // "Time's Up!" label in and out this way).
         let colour_alpha = matches!(self.arrays[2], Some(a) if a.size >= 4);
@@ -1212,7 +1215,7 @@ impl RetailGl {
                 // items, the name being typed); no title seen uses it with
                 // an unrelated register.
                 if self.modulate != [1.0; 4]
-                    && (!self.no_modulate || matches!(self.pipeline, 1 | 8 | 10 | 16) || (tex_alpha_only && !colour_array))
+                    && (!self.no_modulate || matches!(self.pipeline, 1 | 8 | 10 | 16 | 17) || (tex_alpha_only && !colour_array))
                 {
                     for (v, m) in rgb.iter_mut().zip(&self.modulate) {
                         *v = (*v as f32 * m).round().clamp(0.0, 255.0) as u8;
