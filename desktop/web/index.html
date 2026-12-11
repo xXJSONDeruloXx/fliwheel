@@ -209,7 +209,11 @@ async function loadGames() {
   });
   const st = await (await fetch("/api/state")).json();
   drawMenu();
-  if (st.session) { const i = games.findIndex((g) => g.id === st.session.id); if (i >= 0) sel = i; }
+  if (st.session) {
+    // A game is already running (the page was reloaded): rejoin it.
+    const i = games.findIndex((g) => g.id === st.session.id);
+    if (i >= 0) { sel = i; plat[games[i].id] = st.session.p; enterGame(games[i]); }
+  }
 }
 function drawMenu() {
   const rows = $("rows").children;
@@ -242,7 +246,11 @@ async function launch() {
   const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id] }) });
   const j = await r.json();
   if (!j.ok) { showMsg(`Could not start: ${j.error}`); setTimeout(() => showMsg(""), 2500); return; }
-  current = g; showMsg("");
+  showMsg("");
+  enterGame(g);
+}
+function enterGame(g) {
+  current = g;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode();
   connect();
