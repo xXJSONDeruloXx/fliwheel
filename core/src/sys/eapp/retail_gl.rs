@@ -1002,7 +1002,11 @@ impl RetailGl {
                 }
             })
             .collect();
-        let textured = self.has_attr(1)
+        // Built-in pipeline 1 fills with the colour register and samples no
+        // texture: Tamagotchi paints its sky bands with it while a texture
+        // and a meaningless texcoord are still bound.
+        let textured = self.pipeline != 1
+            && self.has_attr(1)
             && !attr1_is_colour
             && self.textures.contains_key(&self.bound_texture_u0);
 
@@ -1208,7 +1212,7 @@ impl RetailGl {
                 // items, the name being typed); no title seen uses it with
                 // an unrelated register.
                 if self.modulate != [1.0; 4]
-                    && (!self.no_modulate || matches!(self.pipeline, 8 | 10 | 16) || (tex_alpha_only && !colour_array))
+                    && (!self.no_modulate || matches!(self.pipeline, 1 | 8 | 10 | 16) || (tex_alpha_only && !colour_array))
                 {
                     for (v, m) in rgb.iter_mut().zip(&self.modulate) {
                         *v = (*v as f32 * m).round().clamp(0.0, 255.0) as u8;
