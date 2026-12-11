@@ -2653,9 +2653,13 @@ impl Eapp {
             {
                 warn!(
                     target: "EAPP_IMPORT",
-                    "nano {}:{} has no equivalent yet; answering 0",
+                    "nano {}:{} has no equivalent yet; answering 0 (lr={:#010x} r0={:#x} r1={:#x} r2={:#x})",
                     import.module,
-                    import.ordinal
+                    import.ordinal,
+                    lr,
+                    args[0],
+                    args[1],
+                    args[2]
                 );
             }
             Some(served.unwrap_or(0))

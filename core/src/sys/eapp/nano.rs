@@ -228,6 +228,10 @@ impl Eapp {
             ("MemoryAlloc", o @ 0..=2) => self.handle_misc_import(o, args),
             ("DebugUtil", 4) => self.handle_misc_import(3, args),
             ("DebugUtil", _) => 0,
+            // #6: battery level, 0..=22 (Spore `0x18004b6c` clamps to 22 and
+            // draws a low battery below 5); report it full. #7: charging.
+            ("miscTBD", 6) => 22,
+            ("miscTBD", 7) => 0,
             ("miscTBD", o) => {
                 let old = match o {
                     1 => 5,
