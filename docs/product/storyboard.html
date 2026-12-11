@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fliwheel 1.0 storyboard</title>
+<meta name="claude:search" content="A product storyboard for fliwheel 1.0, an emulator app for click-wheel iPod games. It shows mock screens for first-run setup, the game library, per-game settings, controls and in-game layouts on desktop and Android, plus architecture diagrams, a game database sketch and a phased release plan. Similar to a UX flow document or product spec for an emulator frontend.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#14171b,#e9edf1);--mute:light-dark(#5b6470,#9aa5b1);--panel:light-dark(#eef1f4,#1c2026);--line:light-dark(#d5dbe0,#2c323a);--acc:#e8251a;--blue:light-dark(#1f6feb,#5aa2ff);--dev:light-dark(#f4f5f6,#24282e);--devedge:light-dark(#cfd4d9,#3a4048);--scr:#cfe3f2;--scrink:#10202c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.08;margin:0 0 .4em}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,36px)}h3{font-size:19px}
+p{margin:0 0 .8em;max-width:70ch}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:999px;background:var(--panel)}
+nav a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.lead{font-size:18px;color:var(--mute)}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.two{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.cap{font-size:14px;color:var(--mute);margin-top:8px}
+.num{font-family:"Inter Tight";font-weight:700;color:var(--acc);font-size:14px}
+code,pre{font:13.5px/1.5 ui-monospace,Consolas,monospace}
+pre{background:var(--panel);padding:14px;border-radius:10px;margin:0}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+button{font:inherit}
+.copy{float:right;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:6px 12px;min-height:36px;cursor:pointer}
+/* app window mock */
+.win{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:0 18px 40px -20px rgba(0,0,0,.35)}
+.bar{display:flex;align-items:center;gap:7px;padding:9px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:13px;color:var(--mute)}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--devedge)}
+.app{display:grid;grid-template-columns:170px minmax(0,1fr) 250px;min-height:420px}
+@media(max-width:980px){.app{grid-template-columns:minmax(0,1fr)}.side,.det{display:none}}
+.side{border-right:1px solid var(--line);padding:14px 10px;font-size:14px}
+.side div{padding:8px 10px;border-radius:8px}.side .on{background:var(--panel);font-weight:600}
+.side small{color:var(--acc);font-weight:600}
+.main{padding:14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.search{flex:1 1 180px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--mute);font-size:14px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.games{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+.g{font-size:12.5px}.g b{display:block;font-weight:600;line-height:1.25;margin-top:5px}
+.art{aspect-ratio:1;border-radius:9px;display:grid;place-items:end start;padding:7px;color:#fff;font:700 13px/1.1 "Inter Tight";box-shadow:inset 0 -40px 40px -20px rgba(0,0,0,.35)}
+.g.sel .art{outline:3px solid var(--blue);outline-offset:2px}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:5px;background:var(--panel);margin:3px 3px 0 0;color:var(--mute)}
+.tag.k{background:#ffe1de;color:#9e1a10}
+.det{border-left:1px solid var(--line);padding:14px;font-size:14px}
+.det .art{width:100%;margin-bottom:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:4px 0 10px}
+.seg span{flex:1;text-align:center;padding:6px 0;font-size:13px}.seg .on{background:var(--ink);color:var(--bg)}
+.play{display:block;text-align:center;background:var(--acc);color:#fff;border-radius:9px;padding:10px;font-weight:600;margin-top:6px}
+.lab{font-size:12.5px;color:var(--mute);margin-top:6px}
+/* storyboard frames */
+.fr{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;font-size:14px;display:flex;flex-direction:column;gap:8px}
+.alt .fr{background:var(--bg)}
+.fr h4{margin:0;font:600 15px "Inter Tight"}
+.step{font-size:12.5px;color:var(--mute)}
+.row{display:flex;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;background:var(--panel);font-size:13px}
+.ok{color:#1d7a3a;font-weight:600}.warn{color:var(--acc);font-weight:600}
+@media(prefers-color-scheme:dark){.ok{color:#6fd08c}}
+:root[data-theme=dark] .ok{color:#6fd08c}:root[data-theme=light] .ok{color:#1d7a3a}
+.btns{display:flex;gap:8px;margin-top:auto;padding-top:6px}
+.btns span{flex:1;text-align:center;padding:8px;border-radius:8px;border:1px solid var(--line);font-size:13px}
+.btns .p{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;color:var(--mute);font-size:13px}
+/* device drawings */
+.dev{display:grid;place-items:center;padding:10px 0}
+.pod{width:150px;background:linear-gradient(160deg,var(--dev),var(--devedge));border-radius:20px;padding:14px 12px 18px;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 10px 24px -12px rgba(0,0,0,.4)}
+.pod.blk{--dev:#2b2f35;--devedge:#15181b}
+.lcd{aspect-ratio:4/3;border-radius:4px;background:linear-gradient(180deg,#7a5bb0,#4e2f86);border:3px solid #111;position:relative;overflow:hidden}
+.lcd i{position:absolute;width:16px;height:22px;left:44%;top:40%;background:#f29a3a;border-radius:50% 50% 45% 45%}
+.wheel{width:104px;height:104px;margin:16px auto 0;border-radius:50%;background:radial-gradient(circle at 50% 50%,var(--dev) 0 27%,transparent 28%),linear-gradient(160deg,#e3e6e9,#bfc5cb);position:relative;font:600 9px Inter;color:#59616b}
+.pod.blk .wheel{background:radial-gradient(circle at 50% 50%,#2b2f35 0 27%,transparent 28%),linear-gradient(160deg,#3b4047,#202328);color:#c9ced4}
+.wheel b{position:absolute;font-weight:600}
+.wheel .t{top:8px;left:0;right:0;text-align:center}.wheel .bt{bottom:8px;left:0;right:0;text-align:center}
+.wheel .l{left:8px;top:45%}.wheel .r{right:8px;top:45%}
+.full{width:100%;aspect-ratio:16/10;background:#000;border-radius:10px;display:grid;place-items:center;position:relative}
+.full .lcd{width:62%;border:0;border-radius:0}
+.hint{position:absolute;bottom:8px;left:10px;right:10px;color:#cfd6dd;font-size:11.5px;display:flex;justify-content:space-between}
+.phone{width:132px;aspect-ratio:9/19;border-radius:22px;background:#111;padding:8px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.phone .lcd{width:100%;border:0}
+.phone .wheel{width:96px;height:96px;margin:6px 0 0}
+.land{width:100%;max-width:300px;aspect-ratio:19/9;border-radius:22px;background:#111;padding:8px;display:flex;align-items:center;justify-content:space-around}
+.land .lcd{height:100%;width:auto;border:0}
+.land .wheel{width:84px;height:84px;margin:0}
+figure{margin:0}
+svg{max-width:100%;height:auto;display:block}
+.bars{display:grid;gap:10px}
+.bars .r{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:12px;align-items:center;font-size:14px}
+.track{position:relative;height:30px;background:var(--panel);border-radius:6px}
+.track span{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--ink);color:var(--bg);font-size:12.5px;padding:5px 8px;white-space:nowrap;overflow:hidden}
+.track span.a{background:var(--acc);color:#fff}
+.dec{display:grid;gap:12px}
+.dec div{border-top:1px solid var(--line);padding-top:12px}
+.dec b{font-family:"Inter Tight"}
+.dec em{font-style:normal;color:var(--acc);font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.bars .r{grid-template-columns:minmax(0,1fr)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>fliwheel 1.0: one app, every click-wheel game</h1>
+<p class="lead">Proposal for review. Build one cross-platform app around the existing web UI: a library window with artwork, a four-step first run that adds games and keys, per-game settings stored in a shipped game database, and play by keyboard, mouse, gamepad or an on-screen wheel. Windows and Linux come first, then macOS and Android.</p>
+<div class="win" aria-label="Mock-up of the library window">
+<div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; fliwheel</div>
+<div class="app">
+<div class="side">
+<div class="on">Library</div><div>Recently played</div><div>Needs a key <small>3</small></div><div>Play on phone</div><div>Controllers</div><div>Settings</div>
+</div>
+<div class="main">
+<div class="tools"><span class="search">Search 112 games</span><span class="chip on">All</span><span class="chip">5G</span><span class="chip">nano</span><span class="chip">Needs a key</span></div>
+<div class="games" id="games"></div>
+</div>
+<div class="det">
+<div class="art" style="background:linear-gradient(150deg,#9a5bd0,#4e2f86)">Spore Origins</div>
+<b>Spore Origins</b><div class="lab">15010 · last played yesterday</div>
+<div class="lab">Model</div><div class="seg"><span class="on">5G</span><span>nano</span></div>
+<div class="lab">Wheel</div><div class="seg"><span class="on">Press</span><span>Touch</span></div>
+<div class="lab">Controls: Xbox controller (default layout)</div>
+<span class="play">Play</span>
+</div>
+</div>
+</div>
+<p class="cap">The library window. Sample titles from the current test set; artwork comes from each bundle's own art files.</p>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#setup">First run</a><a href="#play">In game</a><a href="#controls">Controls</a><a href="#pergame">Per-game settings</a><a href="#arch">Architecture</a><a href="#gamedb">Game database</a><a href="#inspo">What we borrow</a><a href="#release">Release plan</a><a href="#decide">Decisions</a>
+</nav>
+
+<section class="band alt" id="setup">
+<div class="wrap">
+<h2>First run takes four steps and can be skipped</h2>
+<p>The wizard runs once, then lives under Settings. Every step lists what it found before asking for anything, the way PCSX2's setup checks for a BIOS before asking for one.</p>
+<div class="grid">
+<div class="fr"><span class="step"><span class="num">Step 1</span> of 4</span><h4>Welcome</h4>
+<p style="font-size:13.5px">fliwheel plays click-wheel games you already own. It ships no games and no keys.</p>
+<div class="row"><span>Data folder</span><span>AppData\fliwheel</span></div>
+<div class="row"><span>Theme</span><span>System</span></div>
+<div class="btns"><span>Skip setup</span><span class="p">Next</span></div></div>
+
+<div class="fr"><span class="step"><span class="num">Step 2</span> of 4</span><h4>Add games</h4>
+<div class="drop">Drop a folder, .ipg files or a Games_RO copy here</div>
+<div class="row"><span>iTunes Media\iPod Games</span><span class="ok">41 .ipg found</span></div>
+<div class="row"><span>Desktop\iPod Games Decrypted</span><span class="ok">63 bundles</span></div>
+<div class="row"><span>Connected iPod</span><span>none</span></div>
+<div class="btns"><span>Add folder…</span><span class="p">Next</span></div></div>
+
+<div class="fr"><span class="step"><span class="num">Step 3</span> of 4</span><h4>Keys for purchased games</h4>
+<div class="row"><span>Ready to play</span><span class="ok">101</span></div>
+<div class="row"><span>Key found in keys.txt</span><span class="ok">8</span></div>
+<div class="row"><span>Need an account key</span><span class="warn">3</span></div>
+<div class="drop">Drop keys.txt, or paste key lines</div>
+<div class="row"><span>From my iPod nano 3G…</span><span>advanced</span></div>
+<div class="btns"><span>Later</span><span class="p">Next</span></div></div>
+
+<div class="fr"><span class="step"><span class="num">Step 4</span> of 4</span><h4>Controls</h4>
+<div class="row"><span>Keyboard and mouse</span><span class="ok">ready</span></div>
+<div class="row"><span>Xbox Wireless Controller</span><span class="ok">detected</span></div>
+<div class="row"><span>On-screen wheel</span><span>when windowed</span></div>
+<div class="row"><span>Default skin</span><span>White</span></div>
+<div class="btns"><span>Test controls</span><span class="p">Finish</span></div></div>
+</div>
+<p class="cap">Counts are sample values. A game that still needs a key stays in the library, greyed, with a "Needs a key" badge that opens step 3.</p>
+</div>
+</section>
+
+<section class="band" id="play">
+<div class="wrap">
+<h2>In game, the screen leads and the wheel follows the device</h2>
+<p>The game draws at 320×240 (5G) or 176×132 (nano). Around it the app shows one of three housings, chosen per game and per device. A pause overlay (Esc, Start, or a two-finger tap) offers Resume, Controls, Screenshot, Reset and Quit to library.</p>
+<div class="grid">
+<div class="fr"><h4>Desktop, windowed</h4><div class="dev"><div class="pod"><div class="lcd"><i></i></div><div class="wheel"><b class="t">MENU</b><b class="l">◀◀</b><b class="r">▶▶</b><b class="bt">▶❚❚</b></div></div></div>
+<span class="cap">The full device, same as the phone page. The mouse drags the wheel or clicks its buttons; the scroll wheel turns it.</span></div>
+<div class="fr"><h4>Desktop, fullscreen</h4><div class="full"><div class="lcd"><i></i></div><div class="hint"><span>Esc for menu</span><span>Integer 3×</span></div></div>
+<span class="cap">Screen only, integer scaled. A small wheel overlay appears while the mouse moves and fades after two seconds.</span></div>
+<div class="fr"><h4>Android, portrait</h4><div class="dev"><div class="phone"><div class="lcd"><i></i></div><div class="wheel" style="background:radial-gradient(circle,#111 0 27%,transparent 28%),linear-gradient(160deg,#3b4047,#202328);color:#c9ced4"><b class="t">MENU</b><b class="l">◀◀</b><b class="r">▶▶</b><b class="bt">▶❚❚</b></div></div></div>
+<span class="cap">The phone page's wheel, with haptic ticks as it turns. The Press/Touch pill stays at the top.</span></div>
+<div class="fr"><h4>Android, landscape</h4><div class="dev"><div class="land"><div class="lcd"><i></i></div><div class="wheel" style="background:radial-gradient(circle,#111 0 27%,transparent 28%),linear-gradient(160deg,#3b4047,#202328);color:#c9ced4"><b class="t">MENU</b><b class="l">◀◀</b><b class="r">▶▶</b><b class="bt">▶❚❚</b></div></div></div>
+<span class="cap">Screen left, wheel right (mirrored for left-handed players). A paired controller hides the wheel.</span></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="controls">
+<div class="wrap">
+<h2>Every input becomes the same five buttons, a turn or a touch</h2>
+<p>The core already accepts a wheel turn, a finger resting at an angle (LOST and Bejeweled play this way) and five buttons. Every device maps onto those three, so a game's controls are set once, in wheel terms. Defaults are below; each one can be rebound globally or for one game.</p>
+<div class="two">
+<figure>
+<svg viewBox="0 0 520 330" role="img" aria-label="Click wheel with each region labelled by its default keyboard, mouse and gamepad binding">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="2">
+<circle cx="260" cy="165" r="105"/><circle cx="260" cy="165" r="36"/>
+<path d="M330 80 A110 110 0 0 1 364 130" stroke="#e8251a" stroke-width="4" marker-end="url(#ar)"/>
+</g>
+<g fill="currentColor" font-family="Inter" font-size="13" text-anchor="middle">
+<text x="260" y="82">MENU</text><text x="260" y="256">▶❚❚</text><text x="184" y="170">◀◀</text><text x="336" y="170">▶▶</text><text x="260" y="170">select</text>
+</g>
+<g fill="currentColor" font-family="Inter" font-size="12.5">
+<text x="260" y="22" text-anchor="middle">↑ · Backspace · B · D-pad up</text>
+<text x="260" y="40" text-anchor="middle" opacity=".7">(menu)</text>
+<text x="260" y="300" text-anchor="middle">↓ · D-pad down (play/pause)</text>
+<text x="10" y="150">← · D-pad left</text><text x="10" y="168" opacity=".7">(previous)</text>
+<text x="400" y="150">→ · D-pad right</text><text x="400" y="168" opacity=".7">(next)</text>
+<text x="200" y="215" opacity=".85">Enter · Space · A</text>
+<text x="376" y="96" fill="#e8251a">turn: scroll, Q/E,</text>
+<text x="376" y="113" fill="#e8251a">LB/RB, right stick</text>
+</g>
+</svg>
+<figcaption class="cap">Default bindings on the wheel. Turning (red) has four sources; the right stick's angle also places a finger on the wheel for Touch-mode games.</figcaption>
+</figure>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Wheel input</th><th>Keyboard</th><th>Mouse</th><th>Gamepad</th><th>Touch</th></tr></thead>
+<tbody id="binds"></tbody>
+</table>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="pergame">
+<div class="wrap">
+<h2>Per-game settings override global ones, and the database sets them first</h2>
+<p>Right-click a game, or press Y on a pad, for its properties, as in Eden and PCSX2. Each field shows whether it is the default, the game database's value or the player's own.</p>
+<div class="grid">
+<div class="fr"><h4>General</h4><div class="row"><span>Model</span><span>5G · nano</span></div><div class="row"><span>Compatibility</span><span class="ok">Playable on both</span></div><div class="row"><span>Renderer fix</span><span>from game database</span></div><div class="row"><span>Music folder</span><span>Default</span></div></div>
+<div class="fr"><h4>Controls</h4><div class="row"><span>Wheel mode</span><span>Touch (database)</span></div><div class="row"><span>Wheel sensitivity</span><span>1.0×</span></div><div class="row"><span>Layout</span><span>Global, 1 change</span></div><div class="row"><span>Hold for long press</span><span>400 ms</span></div></div>
+<div class="fr"><h4>Display</h4><div class="row"><span>Housing</span><span>White device</span></div><div class="row"><span>Scale</span><span>Integer</span></div><div class="row"><span>Filter</span><span>Sharp</span></div><div class="row"><span>Frame rate</span><span>30 (device)</span></div></div>
+<div class="fr"><h4>Saves</h4><div class="row"><span>Save data</span><span>12 KB, today 14:02</span></div><div class="row"><span>Export</span><span>.zip</span></div><div class="row"><span>Import</span><span>.zip</span></div><div class="row"><span>Reset</span><span class="warn">asks first</span></div></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="arch">
+<div class="wrap">
+<h2>One runtime library replaces three programs that each start the core their own way</h2>
+<p>Today <code>eapp</code> runs one game per process, the minifb launcher starts <code>eapp</code>, and <code>fliwheel-web</code> runs its own sessions. Per-game behaviour hides in environment variables. The proposal adds a <code>fliwheel-runtime</code> crate that all frontends call, and moves those variables into the game database.</p>
+<figure>
+<div class="scroll">
+<svg viewBox="0 0 1100 430" role="img" aria-label="Today three programs each drive the core with environment variables; proposed, one runtime crate with a game database serves the desktop app, Android, the CLI and the phone server">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<g font-family="Inter" font-size="13" fill="currentColor">
+<text x="20" y="28" font-size="16" font-weight="600">Today</text>
+<text x="580" y="28" font-size="16" font-weight="600">Proposed</text>
+</g>
+<g fill="none" stroke="currentColor" stroke-width="1.6">
+<rect x="20" y="50" width="150" height="46" rx="8"/><rect x="200" y="50" width="150" height="46" rx="8"/><rect x="380" y="50" width="150" height="46" rx="8"/>
+<rect x="110" y="200" width="330" height="56" rx="8"/>
+<rect x="110" y="320" width="330" height="46" rx="8" stroke-dasharray="5 4"/>
+<line x1="95" y1="96" x2="200" y2="198" marker-end="url(#a2)"/><line x1="275" y1="96" x2="275" y2="198" marker-end="url(#a2)"/><line x1="455" y1="96" x2="350" y2="198" marker-end="url(#a2)"/>
+<line x1="170" y1="73" x2="198" y2="73" marker-end="url(#a2)"/>
+<line x1="275" y1="318" x2="275" y2="258" marker-end="url(#a2)"/>
+
+<rect x="580" y="50" width="120" height="46" rx="8"/><rect x="715" y="50" width="120" height="46" rx="8"/><rect x="850" y="50" width="110" height="46" rx="8"/><rect x="975" y="50" width="110" height="46" rx="8"/>
+<rect x="640" y="150" width="390" height="56" rx="8" stroke="#e8251a" stroke-width="2.4"/>
+<rect x="640" y="250" width="390" height="46" rx="8"/>
+<rect x="640" y="340" width="185" height="46" rx="8"/><rect x="845" y="340" width="185" height="46" rx="8"/>
+<line x1="640" y1="96" x2="700" y2="148" marker-end="url(#a2)"/><line x1="775" y1="96" x2="790" y2="148" marker-end="url(#a2)"/><line x1="905" y1="96" x2="890" y2="148" marker-end="url(#a2)"/><line x1="1030" y1="96" x2="975" y2="148" marker-end="url(#a2)"/>
+<line x1="835" y1="206" x2="835" y2="248" marker-end="url(#a2)"/>
+<line x1="732" y1="338" x2="732" y2="208" marker-end="url(#a2)"/><line x1="937" y1="338" x2="937" y2="208" marker-end="url(#a2)"/>
+</g>
+<g font-family="Inter" font-size="13" fill="currentColor" text-anchor="middle">
+<text x="95" y="78">library (minifb)</text><text x="275" y="78">eapp process</text><text x="455" y="78">fliwheel-web</text>
+<text x="184" y="62" font-size="11" opacity=".75">spawns</text>
+<text x="275" y="225">fliwheel-core</text><text x="275" y="243" font-size="11.5" opacity=".75">CPU, HLE imports, retail GL, audio</text>
+<text x="275" y="348">FLIWHEEL_* env vars</text><text x="300" y="290" font-size="11.5" opacity=".75">per-game fixes</text>
+<text x="640" y="78">Desktop app</text><text x="775" y="78">Android app</text><text x="905" y="78">eapp CLI</text><text x="1030" y="78">LAN server</text>
+<text x="835" y="175" font-weight="600">fliwheel-runtime</text><text x="835" y="193" font-size="11.5" opacity=".75">Session: load, frame, input, audio, saves</text>
+<text x="835" y="278">fliwheel-core (unchanged)</text>
+<text x="732" y="368">game database</text><text x="937" y="368">user config, keys, saves</text>
+<text x="680" y="125" font-size="11" opacity=".75">calls</text>
+</g>
+</svg>
+</div>
+<figcaption class="cap">The red box is the new piece. Frontends stop starting processes and setting environment variables; they open a <code>Session</code> and pass input in wheel terms.</figcaption>
+</figure>
+
+<div class="two" style="margin-top:28px">
+<div>
+<h3>The desktop app is the phone page in a native window</h3>
+<p>The phone page already draws the device, the wheel, the game list and the Press/Touch toggle, and already receives frames and audio over a socket. A Tauri 2 shell can host that page against an in-process runtime instead of a LAN server. One UI then serves Windows, macOS, Linux and Android, and the LAN mode stays as a "Play on phone" button.</p>
+<p>A frame is 320×240 RGBA, 300 KB; 30 a second is 9 MB/s over Tauri's binary channel, well within what a webview canvas takes. Audio stays native (cpal), and gamepads are read natively (gilrs), because webview gamepad support differs by platform.</p>
+</div>
+<div>
+<h3>The <code>Session</code> API the frontends share</h3>
+<pre id="api">let mut s = Session::open(&amp;bundle, Model::Nano, &amp;profile)?;
+loop {
+    s.set_input(WheelInput { buttons, turn, touch });
+    let frame = s.run_frame()?;        // 320×240 or 176×132 RGBA
+    ui.present(frame);
+    audio.push(s.drain_audio());
+}
+s.save()?;                             // flushes game saves</pre>
+<p class="cap">Sketch, not a final signature. <code>profile</code> merges the database entry with the player's overrides.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="gamedb">
+<div class="wrap">
+<h2>A shipped game database replaces per-game environment variables</h2>
+<p>PCSX2 keeps per-game fixes in <code>GameIndex.yaml</code>, Eden in its compatibility list. fliwheel would ship <code>games.toml</code> keyed by title id: status per model, default wheel mode and the renderer options that need environment variables today. The README gallery and the library badges are generated from it, so they can't disagree.</p>
+<button class="copy" id="cp">Copy</button>
+<pre id="toml">[15010]
+title = "Spore Origins"
+status = { g5 = "playable", nano = "playable" }
+wheel = "press"
+note.nano = "CPU heavy: about 7 fps on a desktop"
+
+[66666]
+title = "Tetris 1.0"
+status = { g5 = "playable" }
+wheel = "touch"
+gl = "live"          # FLIWHEEL_EXPERIMENTAL_GL_HLE, GL_GATE_B, GL_LIVE_CONTINUOUS, GL_PRESENT_VFLIP
+
+[1B200]
+title = "LOST"
+wheel = "touch"</pre>
+<p class="cap">Values here are examples; the real file would be generated from the current per-title code paths and the soak results.</p>
+</div>
+</section>
+
+<section class="band alt" id="inspo">
+<div class="wrap">
+<h2>What we borrow from other emulators</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Project</th><th>What it does well</th><th>What fliwheel takes</th></tr></thead>
+<tbody id="inspo-rows"></tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band" id="release">
+<div class="wrap">
+<h2>Four phases; a first public build after the second</h2>
+<p>Weeks are relative estimates for one developer with agent help, not dates.</p>
+<div class="bars" id="phases"></div>
+<div class="two" style="margin-top:28px">
+<div><h3>Release artefacts</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Platform</th><th>Package</th><th>Signing</th></tr></thead><tbody id="pkgs"></tbody></table></div></div>
+<div><h3>Risks to watch</h3>
+<p><b>Phone CPU.</b> nano Spore needs about 9 million guest instructions a frame; the interpreter gives roughly 7 fps on a desktop, so phones will be slower. A block cache or JIT is its own project; until then the database marks such titles.</p>
+<p><b>Getting keys.</b> Purchased games need the player's account key, and the nano 3G route needs a firmware payload, the FireWire GUID and IC-Info.sidb. The app can accept keys smoothly; extracting them stays an advanced tool.</p>
+<p><b>Branding.</b> The product name and icons avoid Apple's marks; the housing is a generic click-wheel player, offered in white and black.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="decide">
+<div class="wrap">
+<h2>Decisions to settle before building</h2>
+<div class="dec" id="decs"></div>
+</div>
+</section>
+
+<script>
+{
+const games=[["Spore Origins","#9a5bd0,#4e2f86","5G nano",1],["Sonic The Hedgehog","#2f6fd6,#0f2f78","5G nano"],["Tetris 1.2","#e8251a,#7a0f08","5G nano"],["PAC-MAN","#f5c400,#9a6a00","5G"],["Peggle 1.1","#2aa3d8,#0b4f78","5G nano"],["LOST","#3b6b4a,#14281c","5G"],["Bejeweled","#c23ad1,#4a0d5c","5G"],["Royal Solitaire","#1d7a3a,#0b3018","5G"],["Mini Golf 1.1","#56a83a,#1f4a12","5G nano"],["Texas Hold'em 1.1","#a8341c,#4a1208","5G nano"],["UNO","#e8251a,#f5c400","5G nano"],["iQuiz","#555c66,#1c2026","5G","k"]];
+document.getElementById('games').innerHTML=games.map(([t,c,m,s])=>`<div class="g${s===1?' sel':''}"><div class="art" style="background:linear-gradient(150deg,${c})${s==='k'?';opacity:.45':''}">${t}</div><b>${t}</b>${m.split(' ').map(x=>`<span class="tag">${x}</span>`).join('')}${s==='k'?'<span class="tag k">Needs a key</span>':''}</div>`).join('');
+
+const binds=[["Select (centre)","Enter, Space","Left click centre","A / Cross","Tap centre"],["Menu","Backspace, ↑","Click MENU","B / Circle, D-pad up","Tap MENU"],["Previous / Next","← / →","Click ◀◀ / ▶▶","D-pad left / right","Tap ◀◀ / ▶▶"],["Play/Pause","↓","Click ▶❚❚","D-pad down","Tap ▶❚❚"],["Turn","Q / E","Scroll, or drag the wheel","LB / RB, right stick circles","Drag around the wheel"],["Finger on wheel","Hold Shift + arrows","Hold right button on wheel","Right stick angle","Touch and hold (Touch mode)"],["Pause overlay","Esc","Right click screen","Start / Options","Two-finger tap"]];
+document.getElementById('binds').innerHTML=binds.map(r=>`<tr>${r.map((c,i)=>i?`<td>${c}</td>`:`<td><b>${c}</b></td>`).join('')}</tr>`).join('');
+
+const inspo=[["Eden (Switch)","Asks for keys on first launch and lists what is missing; game list with compatibility column; per-game properties with overrides","Key step that reports per game; properties dialog; compatibility badges"],["PCSX2","Setup wizard for BIOS, game folders and controllers; GameIndex of per-game fixes; controller-first Big Picture mode","Four-step first run; games.toml; a pad-navigable fullscreen library later"],["mGBA","Light frontend: open a file and play; per-game overrides; border and filter options","Drop a .ipg or folder to play at once; housing and scaling choices"],["J2ME Loader (Android)","Installs phone games from files; per-app screen and keypad settings; editable on-screen keypad","Import flow for .ipg; per-game Press/Touch and wheel size; movable wheel on Android"],["DuckStation","Clear per-game settings that show which values are overridden; save-state slots in the pause menu","Default/database/player markers on each setting; pause overlay"]];
+document.getElementById('inspo-rows').innerHTML=inspo.map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+
+const ph=[["0. Runtime and game database",0,3,"Session API, games.toml, env vars retired"],["1. Desktop app beta",3,5,"Tauri shell, wizard, library, controls"],["2. Public 1.0: Windows, Linux",8,2,"CI matrix, installers, updater",1],["3. macOS and Android",10,5,"notarised build, APK, touch housing"]];
+const total=16;
+document.getElementById('phases').innerHTML=ph.map(([n,s,w,t,a])=>`<div class="r"><span>${n}</span><div class="track"><span class="${a?'a':''}" style="left:${s/total*100}%;width:${w/total*100}%" title="${t}">${t}</span></div></div>`).join('')+`<div class="r"><span></span><div class="cap" style="display:flex;justify-content:space-between;margin:0"><span>week 0</span><span>8</span><span>16</span></div></div>`;
+
+const pk=[["Windows","MSI installer and portable zip","Unsigned at first (SmartScreen warns); code-signing certificate optional"],["Linux","AppImage, then Flatpak","None needed"],["macOS","Universal .dmg","Developer ID and notarisation (Apple Developer account)"],["Android","APK on GitHub Releases","New fliwheel release key, kept outside the repository"]];
+document.getElementById('pkgs').innerHTML=pk.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+
+const dec=[["UI stack","Tauri 2 around the existing web UI (one UI for desktop and Android) or a native toolkit such as egui.","Recommend Tauri 2: the wheel, game list and toggle already exist as web code."],["Android approach","Tauri's Android target, or a Kotlin app calling the Rust runtime over JNI.","Recommend trying Tauri first; fall back to Kotlin if audio latency or input feel suffers."],["macOS signing","Notarised builds need an Apple Developer account in your name.","Your call: without one, macOS users must right-click → Open on first launch."],["Key extraction in the app","Accept keys only, or also port the nano 3G extractor (Unicorn and Python today).","Recommend accepting keys in 1.0 and keeping extraction as a separate advanced tool."],["Name and look","Keep \"fliwheel\"; generic white and black housings, no Apple marks.","Recommend as stated."],["Distribution","GitHub Releases only, or also Flathub and F-Droid later.","Recommend GitHub Releases for 1.0."]];
+document.getElementById('decs').innerHTML=dec.map(([h,o,r])=>`<div><b>${h}.</b> ${o} <em>${r}</em></div>`).join('');
+
+document.getElementById('cp').addEventListener('click',async e=>{try{await navigator.clipboard.writeText(document.getElementById('toml').textContent);e.target.textContent='Copied'}catch{e.target.textContent='Copy failed'}});
+}
+</script>
+</body>
+</html>
