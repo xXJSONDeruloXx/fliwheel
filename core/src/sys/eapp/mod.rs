@@ -13733,7 +13733,10 @@ impl Memory for EappBus {
                 self.trace_watch_read(4, offset, value);
                 Ok(value)
             }
-            _ if self.zero_unmapped_reads => Ok(0),
+            // The low 64 KiB is mapped on the iPod: a read through a null
+            // object pointer returns data there rather than faulting (iQuiz
+            // highlights menu slots before filling them, 0x18021290).
+            _ if self.zero_unmapped_reads || offset < 0x1_0000 => Ok(0),
             _ => Err(MemException::Unexpected),
         }
     }
@@ -13846,7 +13849,10 @@ impl Memory for EappBus {
                 self.trace_watch_read(1, offset, value as u32);
                 Ok(value)
             }
-            _ if self.zero_unmapped_reads => Ok(0),
+            // The low 64 KiB is mapped on the iPod: a read through a null
+            // object pointer returns data there rather than faulting (iQuiz
+            // highlights menu slots before filling them, 0x18021290).
+            _ if self.zero_unmapped_reads || offset < 0x1_0000 => Ok(0),
             _ => Err(MemException::Unexpected),
         }
     }
@@ -13892,7 +13898,10 @@ impl Memory for EappBus {
                 self.trace_watch_read(2, offset, value as u32);
                 Ok(value)
             }
-            _ if self.zero_unmapped_reads => Ok(0),
+            // The low 64 KiB is mapped on the iPod: a read through a null
+            // object pointer returns data there rather than faulting (iQuiz
+            // highlights menu slots before filling them, 0x18021290).
+            _ if self.zero_unmapped_reads || offset < 0x1_0000 => Ok(0),
             _ => Err(MemException::Unexpected),
         }
     }
