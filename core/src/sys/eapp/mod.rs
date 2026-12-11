@@ -14420,6 +14420,28 @@ pub fn bundle_has_platform(bundle_dir: &Path, platform: u32) -> bool {
     manifest_platform_executable(bundle_dir, platform).is_some()
 }
 
+/// The executable a bundle's manifest lists for `platform`, if present.
+pub fn bundle_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
+    manifest_platform_executable(bundle_dir, platform)
+}
+
+/// Where a bundle keeps its saves when `FLIWHEEL_SAVE_ROOT` is unset.
+pub fn bundle_save_dir(bundle_dir: &Path) -> PathBuf {
+    bundle_dir.join(SAVE_DIR)
+}
+
+/// Whether the executable at `exe_path` can run: plaintext already, or
+/// decryptable with the keys in the user's key file.
+pub fn executable_unlocked(exe_path: &Path) -> bool {
+    let Ok(exe) = fs::read(exe_path) else { return false };
+    fairplay::is_plaintext(&exe) || fairplay::decrypt_executable(exe_path, &exe).is_ok()
+}
+
+/// Parse key-file text and keep only well-formed `account` and `content` lines.
+pub fn valid_key_lines(text: &str) -> Vec<String> {
+    fairplay::valid_key_lines(text)
+}
+
 fn manifest_platform_executable(bundle_dir: &Path, platform: u32) -> Option<PathBuf> {
     let text = fs::read_to_string(bundle_dir.join("Manifest.plist")).ok()?;
     let start = text.find("<key>Platforms</key>")?;

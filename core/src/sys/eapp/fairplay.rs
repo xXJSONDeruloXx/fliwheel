@@ -183,6 +183,26 @@ impl KeyStore {
     }
 }
 
+/// The well-formed key lines of `text`, normalised to single spaces.
+pub fn valid_key_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let ok = match f.as_slice() {
+            ["account", user, index, key] => {
+                u32::from_str_radix(user, 16).is_ok() && index.parse::<u32>().is_ok() && parse_key(key).is_some()
+            }
+            ["content", _, key] => parse_key(key).is_some(),
+            ["content", _, key, iv] => parse_key(key).is_some() && parse_key(iv).is_some(),
+            _ => false,
+        };
+        if ok {
+            out.push(f.join(" "));
+        }
+    }
+    out
+}
+
 /// Is this executable plaintext already?
 pub fn is_plaintext(exe: &[u8]) -> bool {
     exe.get(..4) == Some(b"eapp")
