@@ -408,6 +408,7 @@ async function drawSettings() {
   segOn("housing", settings.housing);
   $("dualrow").hidden = !(NATIVE && NATIVE.hasSecondDisplay());
   segOn("dual", settings.dual || "auto");
+  localStorage["pref:dualoff"] = settings.dual === "off" ? "1" : "0";
   segOn("turnstep", settings.turn_step || 2);
   segOn("ffspeed", settings.ff_speed ?? 4);
   segOn("uimode", settings.ui || "library");
@@ -439,7 +440,7 @@ $("keyadd").onclick = async () => {
 $("keyfile").onclick = () => chooseFiles("keys");
 const segClick = (id, fn) => document.querySelectorAll(`#${id} button`).forEach((b) => b.onclick = () => { fn(b.dataset.v); });
 segClick("housing", (v) => { saveSettings({ housing: v }); segOn("housing", v); });
-segClick("dual", (v) => { saveSettings({ dual: v }); segOn("dual", v); });
+segClick("dual", (v) => { saveSettings({ dual: v }); segOn("dual", v); localStorage["pref:dualoff"] = v === "off" ? "1" : "0"; });
 segClick("turnstep", (v) => { saveSettings({ turn_step: +v }); segOn("turnstep", v); });
 segClick("ffspeed", (v) => { saveSettings({ ff_speed: +v }); segOn("ffspeed", v); });
 // The iPod interface: an iPod's menus, driven by the click wheel.

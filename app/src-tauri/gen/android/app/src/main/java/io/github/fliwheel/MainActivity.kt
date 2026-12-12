@@ -189,6 +189,8 @@ class MainActivity : TauriActivity() {
       wv.settings.javaScriptEnabled = true
       wv.settings.domStorageEnabled = true
       wv.addJavascriptInterface(activity.Native(), "FliwheelNative")
+      // Black until the wheel page draws, not a white flash on the second screen.
+      wv.setBackgroundColor(android.graphics.Color.BLACK)
       wv.loadUrl(url)
       setContentView(wv)
       window?.let {

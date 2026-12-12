@@ -170,11 +170,31 @@
   body.firmware #p-save, body.firmware #p-load, body.firmware #p-wheel,
   body.firmware #mode, body.firmware #rwbtn, body.firmware #ffbtn { display: none !important; }
   body.wheelonly #pills { bottom: 3vh; left: 4vw; right: 4vw; }
+  /* Starting up: the device stays hidden until its final layout is drawn, then fades in. */
+  #wrap { transition: opacity .25s ease-out; }
+  body.booting #wrap { opacity: 0; transition: none; }
+  #boot { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    color: #9aa5b1; font: 15px -apple-system, system-ui, sans-serif; letter-spacing: .02em; pointer-events: none; }
+  body.booting:not(.wheelonly) #boot { display: flex; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 11; background: rgba(20,22,26,.9);
     color: #eef1f4; padding: 9px 16px; border-radius: 999px; font-size: 14px; display: none; }
 </style>
 </head>
 <body>
+<script>
+// Before the first paint: in the app, start hidden behind a loading line and pick the final
+// layout now (wheel alone, or the game with its wheel on the second screen), so starting a
+// game never flashes the full iPod first and then rearranges itself.
+(function () {
+  if (location.pathname !== "/play") return;
+  const q = new URLSearchParams(location.search), b = document.body, n = window.FliwheelNative;
+  b.classList.add("booting");
+  if (q.get("wheelonly") === "1") { b.classList.add("wheelonly"); return; }
+  if (q.get("id") && n && n.hasSecondDisplay && localStorage["pref:dualoff"] !== "1" && n.hasSecondDisplay())
+    b.classList.add("dual", "screen");
+})();
+</script>
+<div id="boot"></div>
 <div id="pause" role="dialog" aria-label="Paused"><div class="box">
   <h2 id="ptitle">Paused</h2>
   <button id="p-resume">Resume <small>Esc · Start</small></button>
@@ -660,7 +680,7 @@ function settingsScreen() {
         if (v === "library") { fetch("/api/settings", { method: "POST", body: JSON.stringify({ ui: "library" }) }).then(() => location.replace("/")); }
       }, list: [["ipod", "iPod"], ["library", "Library"]] } });
       rows.push({ label: "Housing", choices: choice("housing", [["white", "White"], ["black", "Black"], ["screen", "Screen Only"]], "white", () => applyHousing()) });
-      if (APP && dual) rows.push({ label: "Second Screen", choices: choice("dual", [["auto", "Wheel"], ["off", "Off"]], "auto", (v) => { if (v === "off") { NATIVE.hideWheel(); document.body.classList.remove("dual", "screen"); applyHousing(); layout(); } else showNavWheel(); }) });
+      if (APP && dual) rows.push({ label: "Second Screen", choices: choice("dual", [["auto", "Wheel"], ["off", "Off"]], "auto", (v) => { localStorage["pref:dualoff"] = v === "off" ? "1" : "0"; if (v === "off") { NATIVE.hideWheel(); wheelUrl = null; document.body.classList.remove("dual", "screen"); applyHousing(); layout(); } else showNavWheel(); }) });
       rows.push({ label: "Clicker", ...onOff("clicker") });
       rows.push({ label: "Haptics", ...onOff("haptics") });
       rows.push({ label: "Device Buttons", ...onOff("show_buttons", "Shown", "Hidden") });
@@ -803,7 +823,8 @@ async function startIpod() {
 function showNavWheel() {
   if (!APP || !IPOD || !NATIVE || settings.dual === "off" || !NATIVE.hasSecondDisplay()) return;
   document.body.classList.add("dual", "screen");
-  NATIVE.showWheel(`${location.origin}/play?wheelonly=1&nav=1`);
+  wheelUrl = `${location.origin}/play?wheelonly=1&nav=1`;
+  NATIVE.showWheel(wheelUrl);
   applyHousing(); layout();
 }
 // Menu-time input from any source: the wheel, keys, a controller, the other screen.
@@ -831,17 +852,22 @@ async function loadGames() {
     // The app's library chose the game: start it straight away.
     document.body.classList.add("app");
     try { Object.assign(settings, await (await fetch("/api/settings")).json()); } catch (e) {}
+    // Remembered for the next start's first paint, which runs before settings arrive.
+    localStorage["pref:dualoff"] = settings.dual === "off" ? "1" : "0";
+    if (!dualWanted()) document.body.classList.remove("dual");
     applyHousing(); applyPrefs();
     if (NATIVE) document.querySelector("#p-resume small").textContent = "Start";
     if (NAV) {
       // The second screen's wheel while the iPod menus show on the first.
       document.body.classList.add("wheelonly");
       mode = "nav";
+      revealUI();
       return;
     }
     if (IPOD && !QS.get("id")) {
       $("back").textContent = "❚❚ Menu";
       await startIpod();
+      revealUI();
       return;
     }
     const i = games.findIndex((g) => g.id === QS.get("id"));
@@ -851,9 +877,12 @@ async function loadGames() {
       // The game already runs on the other screen: only send input.
       document.body.classList.add("wheelonly");
       enterGame(games[i]);
+      revealUI();
       return;
     }
     $("back").textContent = "◀ Library";
+    // Open the second screen's wheel now, so it loads while the game starts.
+    showDualWheel(`${location.origin}/play?wheelonly=1&id=${encodeURIComponent(games[i].id)}`);
     launch();
     return;
   }
@@ -893,16 +922,51 @@ function menuMove(n) { sel = Math.max(0, Math.min(games.length - 1, sel + n)); d
 function menuToggle() { const g = games[sel]; if (g && g.p.length > 1) { plat[g.id] = plat[g.id] === 1 ? 2 : 1; drawMenu(); } }
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "flex" : "none"; }
 
+// ---------- start-up and transitions ----------
+// The device stays hidden (a loading line on a dark page) while the layout changes underneath,
+// and fades in once the final layout is drawn: for a game, when its first frame arrives.
+let awaitingFrame = false, revealTimer = 0;
+function revealUI() {
+  awaitingFrame = false; clearTimeout(revealTimer);
+  requestAnimationFrame(() => document.body.classList.remove("booting"));
+}
+function hideUI(text) {
+  $("boot").textContent = text || "";
+  document.body.classList.add("booting");
+}
+// The wheel on the second screen of a dual-screen handheld. Opened as early as possible so it
+// loads while the game starts, and only once per page: reopening it reloads that screen.
+let wheelUrl = null;
+function dualWanted() {
+  return APP && !WHEELONLY && NATIVE && settings.dual !== "off" && NATIVE.hasSecondDisplay();
+}
+function showDualWheel(url) {
+  if (!dualWanted()) return false;
+  document.body.classList.add("dual", "screen");
+  if (wheelUrl !== url) { NATIVE.showWheel(url); wheelUrl = url; }
+  layout();
+  return true;
+}
+
 async function launch(restart) {
   const g = games[sel]; if (!g) return;
   unlockAudio();
   if (APP || ipod) { $("menu").style.display = "flex"; }
   if (ipod && !restart) ipod.visible(false);
   showMsg(`Loading ${g.title}…`);
+  // In the app the device hides behind the loading line until the game's first frame, so the
+  // layout change (and on a dual-screen handheld, the wheel moving screens) happens unseen.
+  if (APP) {
+    hideUI(`Loading ${g.title}…`);
+    awaitingFrame = true;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(revealUI, 8000);
+  }
   if (restart) onAudio({ a: "stop" });
   const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id], cold: !!(restart && g.firmware) }) });
   const j = await r.json();
   if (!j.ok) {
+    revealUI();
     if (ipod) {
       showMsg(""); $("menu").style.display = "none"; ipod.visible(true);
       ipod.message("Games", "This game cannot be launched.", j.error);
@@ -926,11 +990,7 @@ function enterGame(g) {
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; rwbtn.style.display = ffbtn.style.display = "block"; showMode(); $("fps").textContent = ""; applyPrefs();
   if (APP) { $("back").textContent = "❚❚ Menu"; $("ptitle").textContent = g.title; }
   wake();
-  if (APP && !WHEELONLY && NATIVE && settings.dual !== "off" && NATIVE.hasSecondDisplay()) {
-    document.body.classList.add("dual", "screen");
-    NATIVE.showWheel(`${location.origin}/play?wheelonly=1&id=${encodeURIComponent(g.id)}`);
-    layout();
-  }
+  showDualWheel(`${location.origin}/play?wheelonly=1&id=${encodeURIComponent(g.id)}`);
   connect();
 }
 async function exitGame() {
@@ -940,7 +1000,7 @@ async function exitGame() {
   $("back").style.display = "none"; $("mode").style.display = "none"; timeCtl("rw", false); timeCtl("ff", false); rwbtn.style.display = ffbtn.style.display = "none";
   onAudio({ a: "stop" });
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  if (NATIVE && document.body.classList.contains("dual")) NATIVE.hideWheel();
+  if (NATIVE && document.body.classList.contains("dual")) { NATIVE.hideWheel(); wheelUrl = null; }
   await fetch("/api/stop", { method: "POST" });
   if (ipod) {
     // Back to the iPod's menus, with play counts brought up to date.
@@ -985,6 +1045,7 @@ async function decodeNext() {
       px32[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
     }
     ctx.putImageData(img, 0, 0);
+    if (awaitingFrame) revealUI();
   } catch (e) { console.warn(e); }
   decoding = false;
   if (pendingFrame) decodeNext();
