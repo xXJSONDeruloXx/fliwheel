@@ -319,9 +319,9 @@ fn hand_off(m: &mut Machine, nor: &ipod_machine::nor::Source, flash: &[u8]) -> R
         (0x7c, 0x1000_0000),
         (0x80, SDRAM_WORD),
         (0x88, u32::from_le_bytes(*b"Frwr")),
-        (0x9c, u32::from_le_bytes(*b"Iram")),
-        (0xa4, 0x4000_0000),
-        (0xa8, 0x0002_0000),
+        // ipod-gui also writes an "Iram" record at 0x9c..0xab. That is where `nor::handoff` puts
+        // the model number, and RetailOS's About then read "MA44IramLL". Without the record it
+        // reads "MA444LL" and boots, resumes and runs the same.
         (0xe0, SDRAM_WORD),
         (0x128, 0x0005_0014),
     ] {

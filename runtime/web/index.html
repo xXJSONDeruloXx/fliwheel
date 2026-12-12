@@ -1112,7 +1112,10 @@ function hold(name, down) {
   if (left > 0) setTimeout(up, left); else up();
 }
 function releaseAll() { for (const n of [...held.keys()]) hold(n, false); }
-function turn(dir) { send({ w: dir * (settings.turn_step || 2) }); }
+// Apple's firmware scrolls a row per eight detents and ignores a short nudge, so a key or
+// button turn there is exactly one row (4 units of 7.5 degrees).
+function isFirmware() { return !!(current && current.firmware); }
+function turn(dir) { send({ w: dir * (isFirmware() ? 4 : (settings.turn_step || 2)) }); }
 function pauseNav(name) {
   const n = pauseButtons().length;
   if (name === "play" || name === "turn_fwd") { pauseFocus = (pauseFocus + 1) % n; focusPause(); }
@@ -1121,7 +1124,11 @@ function pauseNav(name) {
   else if (name === "pause" || name === "menu") { if (slotMode) showSlots(null); else setPaused(false); }
 }
 addEventListener("keydown", (e) => {
-  if (e.repeat) { if (bindingFor(e.key)) e.preventDefault(); return; }
+  if (e.repeat) {
+    if (mode === "game" && !paused() && isFirmware() && (e.key === "ArrowUp" || e.key === "ArrowDown")) turn(e.key === "ArrowDown" ? 1 : -1);
+    if (bindingFor(e.key)) e.preventDefault();
+    return;
+  }
   unlockAudio();
   // Still loading in the app: Esc gives up and goes back to the library.
   if (APP && !IPOD && mode === "menu" && e.key === "Escape") { exitGame(); return; }
@@ -1143,6 +1150,8 @@ addEventListener("keydown", (e) => {
   if (paused()) { pauseNav(e.key === "ArrowUp" ? "menu_up" : name); return; }
   if (name === "pause") { if (APP) setPaused(true); else hold("menu", true); return; }
   if (name === "turn_back" || name === "turn_fwd") { turn(name === "turn_fwd" ? 1 : -1); return; }
+  // In Apple's menus the arrows scroll, as in fliwheel's own; Backspace and P stay Menu and Play.
+  if (isFirmware() && (e.key === "ArrowUp" || e.key === "ArrowDown")) { turn(e.key === "ArrowDown" ? 1 : -1); return; }
   if (name === "rewind") { timeCtl("rw", true); return; }
   if (name === "fast") { timeCtl("ff", true); return; }
   if (name === "quick_save" || name === "quick_load") { stateOp(name === "quick_save" ? "save" : "load", 0); return; }
@@ -1224,7 +1233,17 @@ function padLoop() {
       if (edge(0)) pauseNav("action");
       if (edge(1)) pauseNav("menu");
     } else {
+      const fw = isFirmware();
+      if (fw) {
+        // Apple's menus: the D-pad scrolls (repeating while held), Y is Play.
+        for (const [i, dir] of [[13, 1], [12, -1]]) {
+          if (edge(i)) { turn(dir); padRepeat[i] = now + 320; }
+          else if (pressed[i] && now > (padRepeat[i] || 0)) { turn(dir); padRepeat[i] = now + 110; }
+        }
+        if (!!pressed[3] !== !!padPrev[3]) hold("play", !!pressed[3]);
+      }
       for (const i in PAD) {
+        if (fw && (i === "12" || i === "13")) continue;
         const want = !!pressed[i];
         const other = Object.keys(PAD).some((j) => j !== i && PAD[j] === PAD[i] && pressed[j]);
         if (want !== !!padPrev[i] && !other) hold(PAD[i], want);

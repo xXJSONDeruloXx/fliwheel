@@ -43,6 +43,15 @@ ships no games and no keys: you bring the copies you own.
   trigger to go back through the last stretch of play; hold F, Tab or the right
   trigger to fast-forward (2×, 4×, 8× or as fast as it goes, in Settings), or
   tap the fast-forward button to leave it on.
+- **iPod Firmware:** Apple's own iPod software (RetailOS 1.3) running on an
+  emulated iPod 5.5G, from the library or the iPod interface's main menu: the
+  real menus, Clock, Calendar, Notes, Stopwatch, Screen Lock and the built-in
+  Brick, Parachute, Solitaire and Music Quiz. The first start downloads the
+  firmware from Apple (6.5 MB) and checks its SHA-256; the iPod's drive is a
+  sparse 8 GiB file that takes about 15 MB. Quitting parks the iPod, so it
+  picks up where you left it, and its clock follows the computer's. It runs on
+  the machine from [ipod-emulator](https://github.com/siggifly/ipod-emulator),
+  vendored in `vendor/ipod-emulator`; Settings can hide it.
 - **Android:** full screen, the handheld's own buttons and sticks work, and on
   dual-screen handhelds the game shows on the top screen with the wheel on the
   bottom one. Copy games to
