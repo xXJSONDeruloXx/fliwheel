@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use crate::config::{self, GameSettings, Settings};
 use crate::db;
 use crate::library::{self, Game};
+use crate::states;
 
 const APP_PAGE: &str = include_str!("../web/app.html");
 const PLAY_PAGE: &str = include_str!("../web/index.html");
@@ -64,6 +65,10 @@ struct Session {
     wheel: Option<ScrollCallback>,
     /// A finger resting on the wheel: only the latest report counts.
     touch: WheelTouch,
+    /// Save states, rewind and fast-forward requests for the game thread.
+    ctl: Arc<Mutex<states::GameCtl>>,
+    /// Where this game's save-state slots live.
+    slots: PathBuf,
 }
 
 pub struct Shared {
@@ -192,6 +197,13 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
     let env = db::env_for(&game.id);
     let shared_game = shared.clone();
     let stop_mine = stop.clone();
+    let ctl = Arc::new(Mutex::new(states::GameCtl {
+        rewind_enabled: shared.settings.lock().unwrap().rewind,
+        ..Default::default()
+    }));
+    let ctl_game = ctl.clone();
+    let slots = states::slot_dir(&shared.opts.data_dir, &game.id, platform);
+    let slots_game = slots.clone();
     thread::Builder::new()
         .name(format!("game-{}", game.id))
         .stack_size(16 << 20)
@@ -221,8 +233,17 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
             let _ = tx.send(Ok((title, render, audio, controls, touch)));
             // The game's frame rate, once a second, for the page's optional readout.
             let mut fps_at = (Instant::now(), system.frame_count());
+            let mut rewind = states::Rewind::new();
+            let mut speed = None;
+            let events = |v: Value| push_event(&shared_game, v);
             while !stop_game.load(Ordering::SeqCst) {
                 let t = Instant::now();
+                // Save and load requests, rewinding and fast-forward, between batches.
+                if !states::service(&mut system, &ctl_game, &mut rewind, &mut speed, &slots_game, &events) {
+                    fps_at = (Instant::now(), system.frame_count());
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
                 let since = fps_at.0.elapsed();
                 if since >= Duration::from_secs(1) {
                     let frames = system.frame_count();
@@ -282,6 +303,8 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
         keys,
         wheel,
         touch,
+        ctl,
+        slots,
     });
 
     // Frame and audio pump.
@@ -393,6 +416,35 @@ fn handle_input(shared: &Shared, msg: &str) {
     if v.get("tu").is_some() {
         *s.touch.lock().unwrap() = None;
     }
+    // Rewind and fast-forward are held: 1 down, 0 up. Every screen hears the result.
+    let rw = v.get("rw").and_then(|x| x.as_u64());
+    let ff = v.get("ff").and_then(|x| x.as_u64());
+    if rw.is_some() || ff.is_some() {
+        let speed = shared.settings.lock().unwrap().ff_speed;
+        let (now_rw, now_ff) = {
+            let mut c = s.ctl.lock().unwrap();
+            if let Some(r) = rw {
+                c.rewinding = r != 0;
+            }
+            if let Some(f) = ff {
+                c.fast = (f != 0).then_some(speed);
+            }
+            (c.rewinding, c.fast)
+        };
+        drop(guard);
+        push_event(shared, json!({"a": "time", "rw": now_rw, "ff": now_ff}));
+    }
+}
+
+/// A save or load on the running game's thread; waits for its answer.
+fn state_op(shared: &Shared, op: states::StateOp) -> Result<String, String> {
+    let (tx, rx) = mpsc::channel();
+    {
+        let s = shared.session.lock().unwrap();
+        let s = s.as_ref().ok_or("no game is running")?;
+        s.ctl.lock().unwrap().cmds.push_back(states::StateCmd { op, reply: tx });
+    }
+    rx.recv_timeout(Duration::from_secs(20)).map_err(|_| "the game did not answer".to_string())?
 }
 
 fn serve_ws(shared: Arc<Shared>, listener: TcpListener) {
@@ -671,6 +723,11 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 match result {
                     Ok(()) => {
                         shared.save_settings();
+                        // Rewind turned on or off applies to the game already running.
+                        let rewind = shared.settings.lock().unwrap().rewind;
+                        if let Some(s) = shared.session.lock().unwrap().as_ref() {
+                            s.ctl.lock().unwrap().rewind_enabled = rewind;
+                        }
                         if rescan {
                             shared.rescan();
                         }
@@ -792,6 +849,37 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 stop_session(&shared);
                 json_reply(req, 200, json!({"ok": true}));
             }
+            // Save-state slots of the running game.
+            (true, "/api/savestates") => {
+                let dir = shared.session.lock().unwrap().as_ref().map(|s| s.slots.clone());
+                match dir {
+                    Some(d) => json_reply(req, 200, json!({"slots": states::list_slots(&d), "count": states::SLOTS})),
+                    None => json_reply(req, 404, json!({"error": "no game is running"})),
+                }
+            }
+            (true, "/api/savestate-thumb") => {
+                let slot = query_u32(&query, "slot").unwrap_or(0);
+                let dir = shared.session.lock().unwrap().as_ref().map(|s| s.slots.clone());
+                match dir.and_then(|d| states::thumb(&d, slot)) {
+                    Some(png) => respond(req, 200, "image/png", png),
+                    None => respond(req, 404, "text/plain", b"empty".to_vec()),
+                }
+            }
+            (false, "/api/savestate") => {
+                let v: Value = serde_json::from_str(&read_body(&mut req)).unwrap_or(Value::Null);
+                let slot = v.get("slot").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                let op = match v.get("op").and_then(|x| x.as_str()) {
+                    Some("load") => states::StateOp::Load(slot),
+                    _ => states::StateOp::Save(slot),
+                };
+                if slot >= states::SLOTS {
+                    return json_reply(req, 400, json!({"ok": false, "error": "no such slot"}));
+                }
+                match state_op(&shared, op) {
+                    Ok(msg) => json_reply(req, 200, json!({"ok": true, "msg": msg})),
+                    Err(e) => json_reply(req, 200, json!({"ok": false, "error": e})),
+                }
+            }
             (true, p) if p.starts_with("/art/") => {
                 let id = percent_decode(&p[5..]);
                 match shared.game(&id).and_then(|g| std::fs::read(g.dir.join("iTunesArtwork")).ok()) {
@@ -818,6 +906,11 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             _ => respond(req, 404, "text/plain", b"not found".to_vec()),
         }
     }
+}
+
+/// A whole-number query parameter.
+fn query_u32(query: &str, name: &str) -> Option<u32> {
+    query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == name).and_then(|(_, v)| v.parse().ok()))
 }
 
 fn percent_decode(s: &str) -> String {

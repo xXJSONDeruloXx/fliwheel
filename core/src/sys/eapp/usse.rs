@@ -15,6 +15,7 @@
 //! and returns `1`; it can parse and retain the rserver program.
 
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UsseWord {
     pub offset: usize,
     pub raw: u32,
@@ -23,6 +24,7 @@ pub struct UsseWord {
 }
 
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UsseString {
     pub offset: usize,
     pub value: String,
@@ -37,6 +39,7 @@ pub struct RserverBlock {
 }
 
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UsseProgram {
     pub base_addr: u32,
     pub byte_len: usize,
@@ -48,6 +51,7 @@ pub struct UsseProgram {
 }
 
 #[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UsseVm {
     pub pc_word: usize,
     pub scalar_regs: [u32; 16],

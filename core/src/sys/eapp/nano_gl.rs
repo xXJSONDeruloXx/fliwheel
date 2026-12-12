@@ -81,6 +81,7 @@ fn mat_mul(a: &Mat, b: &Mat) -> Mat {
 }
 
 #[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Array {
     enabled: bool,
     size: u32,
@@ -91,16 +92,18 @@ struct Array {
 }
 
 #[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Texture {
     w: usize,
     h: usize,
-    rgba: Vec<[u8; 4]>,
+    rgba: super::state::Shared<Vec<[u8; 4]>>,
     linear: bool,
     clamp_s: bool,
     clamp_t: bool,
 }
 
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct NanoGl {
     pub(super) surface: Vec<[u8; 4]>,
     pub(super) drew: bool,
@@ -784,7 +787,7 @@ impl Eapp {
         if name != "glTexSubImage2D" {
             t.w = w;
             t.h = h;
-            t.rgba = vec![[0; 4]; w * h];
+            t.rgba = super::state::Shared::new(vec![[0; 4]; w * h]);
         }
         if let Some(px) = pixels {
             for y in 0..h {
@@ -909,7 +912,7 @@ impl Eapp {
         if name == "glCopyTexImage2D" {
             t.w = w;
             t.h = h;
-            t.rgba = vec![[0; 4]; w * h];
+            t.rgba = super::state::Shared::new(vec![[0; 4]; w * h]);
         }
         for row in 0..h {
             for col in 0..w {

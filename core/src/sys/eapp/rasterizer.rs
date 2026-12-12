@@ -1,6 +1,7 @@
 use std::path::Path;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rgba8 {
     pub r: u8,
     pub g: u8,
@@ -15,6 +16,7 @@ impl Rgba8 {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum TextureFormat {
     Rgb565,
     Rgba5551,
@@ -25,10 +27,11 @@ pub enum TextureFormat {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Texture {
     pub width: usize,
     pub height: usize,
-    pub pixels: Vec<Rgba8>,
+    pub pixels: super::state::Shared<Vec<Rgba8>>,
 }
 
 impl Texture {
@@ -43,7 +46,7 @@ impl Texture {
         Self {
             width,
             height,
-            pixels,
+            pixels: super::state::Shared::new(pixels),
         }
     }
 
@@ -62,7 +65,7 @@ impl Texture {
         Self {
             width,
             height,
-            pixels,
+            pixels: super::state::Shared::new(pixels),
         }
     }
 }

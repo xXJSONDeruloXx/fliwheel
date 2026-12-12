@@ -152,6 +152,14 @@ body.android .desk { display: none; }
         <div class="seg" id="turnstep" style="width:220px"><button data-v="1">Fine</button><button data-v="2">Normal</button><button data-v="4">Fast</button></div></div>
     </div>
 
+    <div class="card">
+      <h2>Save states, rewind and fast-forward</h2>
+      <p class="mute">Save and load states from the game's pause menu (F5 and F9 for the quick slot). Hold the rewind button on the device, R, or a controller's left trigger to rewind; hold F, Tab or the right trigger to fast-forward, or tap the fast-forward button to leave it on.</p>
+      <div class="row"><label class="grow" for="rewind">Rewind (keeps the last stretch of play in memory)</label><input type="checkbox" class="toggle" id="rewind"></div>
+      <div class="row"><span class="grow">Fast-forward speed</span>
+        <div class="seg" id="ffspeed" style="width:260px"><button data-v="2">2×</button><button data-v="4">4×</button><button data-v="8">8×</button><button data-v="0">Max</button></div></div>
+    </div>
+
     <div class="card desk">
       <h2>Keyboard</h2>
       <p class="mute">Select Add key, then press the key. Backspace while listening clears that binding.</p>
@@ -393,6 +401,8 @@ async function drawSettings() {
   $("dualrow").hidden = !(NATIVE && NATIVE.hasSecondDisplay());
   segOn("dual", settings.dual || "auto");
   segOn("turnstep", settings.turn_step || 2);
+  segOn("ffspeed", settings.ff_speed ?? 4);
+  $("rewind").checked = settings.rewind !== false;
   $("haptics").checked = settings.haptics !== false;
   $("showbtns").checked = settings.show_buttons !== false;
   $("lefty").checked = localStorage.lefty === "1";
@@ -421,13 +431,16 @@ const segClick = (id, fn) => document.querySelectorAll(`#${id} button`).forEach(
 segClick("housing", (v) => { saveSettings({ housing: v }); segOn("housing", v); });
 segClick("dual", (v) => { saveSettings({ dual: v }); segOn("dual", v); });
 segClick("turnstep", (v) => { saveSettings({ turn_step: +v }); segOn("turnstep", v); });
+segClick("ffspeed", (v) => { saveSettings({ ff_speed: +v }); segOn("ffspeed", v); });
+$("rewind").onchange = (e) => saveSettings({ rewind: e.target.checked });
 $("haptics").onchange = (e) => { saveSettings({ haptics: e.target.checked }); if (e.target.checked && NATIVE) NATIVE.haptic("press"); };
 $("showbtns").onchange = (e) => saveSettings({ show_buttons: e.target.checked });
 $("lefty").onchange = (e) => { localStorage.lefty = e.target.checked ? "1" : "0"; };
 $("lan").onchange = (e) => { saveSettings({ lan: e.target.checked }); drawSettings(); };
 
 // Keyboard bindings.
-const BIND_NAMES = { action: "Select (centre)", menu: "Menu", left: "Previous", right: "Next", play: "Play/Pause", turn_back: "Turn back", turn_fwd: "Turn forward", pause: "Pause menu" };
+const BIND_NAMES = { action: "Select (centre)", menu: "Menu", left: "Previous", right: "Next", play: "Play/Pause", turn_back: "Turn back", turn_fwd: "Turn forward", pause: "Pause menu",
+  rewind: "Rewind (hold)", fast: "Fast-forward (hold)", quick_save: "Quick save", quick_load: "Quick load" };
 let listening = null;
 const keyLabel = (k) => ({ " ": "Space", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }[k] || (k.length === 1 ? k.toUpperCase() : k));
 function drawBinds() {
@@ -442,7 +455,7 @@ addEventListener("keydown", (e) => {
   e.preventDefault(); e.stopPropagation();
   const keys = settings.keys;
   if (e.key === "Backspace") keys[listening] = [];
-  else if (!keys[listening].includes(e.key)) {
+  else if (!(keys[listening] = keys[listening] || []).includes(e.key)) {
     // A key does one thing: take it off any other binding.
     for (const n in keys) keys[n] = keys[n].filter((k) => k !== e.key);
     keys[listening].push(e.key);

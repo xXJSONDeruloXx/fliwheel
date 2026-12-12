@@ -45,10 +45,11 @@ struct Vertex {
     a: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Texture {
     w: usize,
     h: usize,
-    rgba: Vec<u8>,
+    rgba: super::state::Shared<Vec<u8>>,
     /// A `GL_ALPHA` upload supplies coverage only: GL's texture environment
     /// leaves `Cv = Cp` for a one-component alpha texture.
     alpha_only: bool,
@@ -64,6 +65,7 @@ fn dump_texture(name: u32, w: usize, h: usize, rgba: &[u8]) {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct VertexArray {
     ty: u32,
     size: usize,
@@ -85,6 +87,7 @@ enum MatrixOp {
     Mult,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct RetailGl {
     /// RGB, top row first.
     pub framebuffer: Vec<u8>,
@@ -696,7 +699,7 @@ impl RetailGl {
             Texture {
                 w,
                 h,
-                rgba,
+                rgba: super::state::Shared::new(rgba),
                 alpha_only: false,
             },
         );
@@ -768,7 +771,7 @@ impl RetailGl {
             Texture {
                 w,
                 h,
-                rgba,
+                rgba: super::state::Shared::new(rgba),
                 alpha_only: false,
             },
         );
@@ -810,7 +813,7 @@ impl RetailGl {
                 Texture {
                     w,
                     h,
-                    rgba,
+                    rgba: super::state::Shared::new(rgba),
                     alpha_only: format == GL_ALPHA,
                 },
             );
@@ -913,7 +916,7 @@ impl RetailGl {
             Texture {
                 w,
                 h,
-                rgba,
+                rgba: super::state::Shared::new(rgba),
                 alpha_only,
             },
         );

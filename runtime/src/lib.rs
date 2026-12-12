@@ -15,5 +15,6 @@ pub mod db;
 pub mod ipg;
 pub mod library;
 pub mod server;
+pub mod states;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

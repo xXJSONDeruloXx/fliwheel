@@ -18,6 +18,10 @@ mod fairplay;
 mod gl_decode;
 mod gl_trace;
 mod hle_blit;
+mod state;
+pub use state::EmuState;
+pub use control::encode_png;
+use state::{Kept, Shared};
 mod live_gl;
 mod rasterizer;
 mod music;
@@ -85,6 +89,13 @@ thread_local! {
     /// measured at 18% of all emulation time before this cache.
     static ENV_CACHE: std::cell::RefCell<HashMap<String, Option<std::ffi::OsString>>> =
         std::cell::RefCell::new(HashMap::new());
+}
+
+/// The serde default of fields a save state leaves out. States are only ever
+/// restored in place (`deserialize_in_place`), which leaves such fields as
+/// they are and never calls this.
+pub(crate) fn keep<T>() -> T {
+    unreachable!("a save state is restored in place")
 }
 
 fn env_os(name: &str) -> Option<std::ffi::OsString> {
@@ -535,6 +546,7 @@ pub const AUDIO_EVENT_MUSIC_STOP: u32 = 0x5354_4f50;
 pub const AUDIO_EVENT_MUSIC_PAUSE: u32 = 0x5041_5553;
 
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 enum NowPlaying {
     /// A bundle file the game registered with `Audio:40`.
     Stream(String),
@@ -694,13 +706,14 @@ impl StartupArtifactCapture {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Eapp {
     cpu: Cpu,
     bus: EappBus,
-    metadata: EappMetadata,
-    header: EappHeader,
-    imports: Vec<BoundImport>,
-    trampoline_to_import: HashMap<u32, usize>,
+    metadata: Kept<EappMetadata>,
+    header: Kept<EappHeader>,
+    imports: Kept<Vec<BoundImport>>,
+    trampoline_to_import: Kept<HashMap<u32, usize>>,
     trampoline_span: u32,
     logged_imports: HashSet<(String, u32)>,
     /// The image imports the nano 3G / classic framework table (`nano.rs`).
@@ -712,8 +725,8 @@ pub struct Eapp {
     nano_users: nano::NanoUsers,
     nano_gl: nano_gl::NanoGl,
     /// The last distinct PCs, oldest at `.1`, for hang and fault reports.
-    recent_pcs: ([u32; RECENT_PC_LIMIT], usize),
-    input_state: Arc<Mutex<EappInputState>>,
+    recent_pcs: Kept<([u32; RECENT_PC_LIMIT], usize)>,
+    input_state: Kept<Arc<Mutex<EappInputState>>>,
     /// Previous logical InputEvents event-id mask. The firmware event-list API
     /// reports button transitions (press/release nodes), not a permanently
     /// valid pointer to the current held-state. Keep the prior mask so we can
@@ -742,8 +755,8 @@ pub struct Eapp {
     holdem_wheel_raw: u8,
     holdem_wheel_remainder: f32,
     holdem_wheel_pending: VecDeque<u8>,
-    render_state: Arc<Mutex<Vec<u32>>>,
-    controls: Option<EappBinds>,
+    render_state: Kept<Arc<Mutex<Vec<u32>>>>,
+    controls: Kept<Option<EappBinds>>,
     next_alloc: u32,
     /// Last texture name returned by the OpenGLES glGenTextures contract.
     /// Zero remains the guest's unbound name; the first generated name is 1.
@@ -801,8 +814,8 @@ pub struct Eapp {
     import_call_counts: HashMap<(String, u32), u64>,
     /// Per-frame import counters used by the optional startup-progress trace.
     frame_import_counts: HashMap<(String, u32), u64>,
-    startup_progress: StartupProgressTrace,
-    startup_capture: StartupArtifactCapture,
+    startup_progress: Kept<StartupProgressTrace>,
+    startup_capture: Kept<StartupArtifactCapture>,
     startup_signature_reports: HashSet<String>,
     /// Guest-RAM pointer handles seen at ordinal-159, for one-shot dumping.
     dumped_pointer_handles: HashSet<u32>,
@@ -813,7 +826,7 @@ pub struct Eapp {
     /// (handle, reason) pairs for skipped draws, so we only warn once per
     /// unique pair and avoid flooding the headed-run log.
     skipped_draw_warnings: HashSet<(u32, String)>,
-    host_start: Instant,
+    host_start: Kept<Instant>,
     misc9_time_diag_count: u64,
     misc9_last_pointed_value: Option<u32>,
     /// Optional deterministic increment for the miscTBD:9 clock. The PR #3
@@ -839,7 +852,7 @@ pub struct Eapp {
     /// live-GL inference path.
     retail_gl: Option<retail_gl::RetailGl>,
     /// Agent-native control channel; see `control`.
-    control: Option<control::ControlState>,
+    control: Kept<Option<control::ControlState>>,
     /// The now-playing list: `miscTBD:14` resolves a name, `Audio:40`
     /// registers it as a stream, `Metadata:127` appends a library track,
     /// `Audio:43` plays one by index and `Metadata:134` counts them (the
@@ -849,7 +862,7 @@ pub struct Eapp {
     /// `Metadata:62`, the now-playing playlist: handed back, never read.
     metadata_playlist: u32,
     /// The synthetic music library behind Metadata, loaded on first use.
-    music: Option<music::MusicLibrary>,
+    music: Kept<Option<music::MusicLibrary>>,
     /// Index into `now_playing` of the entry `Audio:43` started, if any.
     now_playing_index: Option<usize>,
     /// The player's transport state as `Audio:47`/`Audio:56` report it:
@@ -864,8 +877,8 @@ pub struct Eapp {
     /// `Audio:48` repeat mode: 0 off, 1 one, 2 all.
     player_repeat: u32,
     /// Minimum wall time per guest frame for headed play; `None` runs flat out.
-    frame_period: Option<std::time::Duration>,
-    last_frame_at: Option<Instant>,
+    frame_period: Kept<Option<std::time::Duration>>,
+    last_frame_at: Kept<Option<Instant>>,
     virtual_clock_last: u64,
     next_async_file_handle: u32,
     /// Synthetic handles returned by the legacy `Filesytem:0` open call.
@@ -912,11 +925,11 @@ pub struct Eapp {
     /// Extracted WAV paths for Hold'em's length-table `Sounds/sounds.blob`
     /// bank. The guest's Audio:0 r2 value is the stable 0..26 bank index.
     holdem_sfx_paths: Vec<PathBuf>,
-    audio_events: EappAudioEventQueue,
+    audio_events: Kept<EappAudioEventQueue>,
     /// A finger resting on the wheel, from a frontend: the position byte and when it
     /// was last reported. Only the latest counts, and it lapses shortly after the
     /// reports stop (the finger lifted).
-    live_touch: WheelTouch,
+    live_touch: Kept<WheelTouch>,
     /// What the guest's frame callback returned last.
     last_frame_result: u32,
     /// The frame of the last file call, and the frame the game first asked to quit.
@@ -926,18 +939,20 @@ pub struct Eapp {
     /// whether its code matched.
     hle_ok: [Option<bool>; 2],
     /// `FLIWHEEL_HLE_CHECK`: compare each native loop with the interpreter.
-    hle_check: bool,
+    hle_check: Kept<bool>,
     /// In check mode, the native outcome of the loop the interpreter is in.
-    hle_pending: Option<(hle_blit::Loop, hle_blit::Outcome)>,
+    hle_pending: Kept<Option<(hle_blit::Loop, hle_blit::Outcome)>>,
     hle_checked: (u64, u64),
+    /// The game's save files as last read for a save state, by path.
+    save_files: Kept<state::SaveFileCache>,
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
     /// Optional inclusive frame window in which to log every OpenGLES call
     /// with full args + return address, for reverse-engineering the GL stream.
-    gl_trace_frames: Option<(u64, u64)>,
+    gl_trace_frames: Kept<Option<(u64, u64)>>,
     /// Optional bounded OpenGLES capture recorder for machine-readable traces.
-    gl_capture: Option<GlTraceRecorder>,
+    gl_capture: Kept<Option<GlTraceRecorder>>,
     staged_file_generation: u64,
     halted: bool,
     /// Optional live OpenGLES HLE state. Present only when
@@ -950,6 +965,7 @@ pub struct Eapp {
 }
 
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct StagedFile {
     /// Monotonic host-side generation so overlapping reused buffers can be
     /// attributed to the most recent AsyncFileIO delivery.
@@ -965,6 +981,7 @@ struct StagedFile {
 }
 
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct FilesystemFile {
     /// Host path backing a handle returned by the legacy `Filesytem` ABI.
     host_path: PathBuf,
@@ -973,6 +990,7 @@ struct FilesystemFile {
 }
 
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct AudioHandle {
     source_type: u32,
     slot_index: u32,
@@ -981,6 +999,7 @@ struct AudioHandle {
 }
 
 #[derive(Debug, Copy, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PendingGuestCall {
     pc: u32,
     arg0: u32,
@@ -990,6 +1009,7 @@ struct PendingGuestCall {
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 enum BootstrapPhase {
     Entry,
     Init,
@@ -998,12 +1018,13 @@ enum BootstrapPhase {
 }
 
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct EappBus {
-    image: Ram,
+    image: Kept<Ram>,
     image_len: u32,
-    work_ram: Ram,
-    game_heap: Ram,
-    dma_framebuf: Ram,
+    work_ram: Kept<Ram>,
+    game_heap: Kept<Ram>,
+    dma_framebuf: Kept<Ram>,
     /// The direct HLE runner used by PR #3 returns zero for unmapped guest
     /// reads. Vortex relies on that synthetic-memory behavior during startup;
     /// keep it title-scoped until the same contract is verified for every
@@ -1090,6 +1111,7 @@ struct EappBus {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct WatchHit {
     addr: u32,
     val: u32,
@@ -1099,6 +1121,7 @@ struct WatchHit {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct WatchRegs {
     r0: u32,
     r1: u32,
@@ -1205,11 +1228,11 @@ impl Eapp {
         let mut eapp = Eapp {
             cpu,
             bus: EappBus {
-                image: image_ram,
+                image: Kept(image_ram),
                 image_len: mapped_image_len as u32,
-                work_ram,
-                game_heap,
-                dma_framebuf: Ram::new(320 * 240 * 2), // RGB565 320×240
+                work_ram: Kept(work_ram),
+                game_heap: Kept(game_heap),
+                dma_framebuf: Kept(Ram::new(320 * 240 * 2)), // RGB565 320×240
                 zero_unmapped_reads,
                 zero_unmapped_writes,
                 uncached_sdram_alias: fliwheel_var_os("EAPP_UNCACHED_ALIAS").is_some(),
@@ -1246,10 +1269,10 @@ impl Eapp {
                 || fliwheel_var_os("EAPP_AUDIO_SLOT_BIT").is_some()
                 || env_os("EAPP_TEXAS_TRACE").is_some()
                 || texgen_verbose_enabled(),
-            metadata: image.metadata,
-            header: image.header,
-            imports,
-            trampoline_to_import,
+            metadata: Kept(image.metadata),
+            header: Kept(image.header),
+            imports: Kept(imports),
+            trampoline_to_import: Kept(trampoline_to_import),
             trampoline_span: trampoline_addr.wrapping_sub(TRAMPOLINE_BASE),
             logged_imports: HashSet::new(),
             nano_abi,
@@ -1259,8 +1282,8 @@ impl Eapp {
             nano_fb_index: 0,
             nano_users: nano::NanoUsers::default(),
             nano_gl: nano_gl::NanoGl::default(),
-            recent_pcs: ([0; RECENT_PC_LIMIT], 0),
-            input_state,
+            recent_pcs: Kept(([0; RECENT_PC_LIMIT], 0)),
+            input_state: Kept(input_state),
             input_event_prev_mask: 0,
             input_event_reversed_owner: None,
             input_event_reversed_clear_pending: false,
@@ -1271,8 +1294,8 @@ impl Eapp {
             holdem_wheel_raw: 0,
             holdem_wheel_remainder: 0.0,
             holdem_wheel_pending: VecDeque::new(),
-            render_state,
-            controls: Some(controls),
+            render_state: Kept(render_state),
+            controls: Kept(Some(controls)),
             next_alloc: WORK_RAM_BASE + 0x1000,
             next_texture_name: 0,
             alloc_sizes: HashMap::new(),
@@ -1298,14 +1321,14 @@ impl Eapp {
             guest_pc_trace_limit: Self::parse_pc_trace_limit_env(),
             import_call_counts: HashMap::new(),
             frame_import_counts: HashMap::new(),
-            startup_progress: StartupProgressTrace::from_env(),
-            startup_capture: StartupArtifactCapture::from_env(),
+            startup_progress: Kept(StartupProgressTrace::from_env()),
+            startup_capture: Kept(StartupArtifactCapture::from_env()),
             startup_signature_reports: HashSet::new(),
             dumped_pointer_handles: HashSet::new(),
             dumped_array_ptrs: HashSet::new(),
             dumped_texgen_ptrs: HashSet::new(),
             skipped_draw_warnings: HashSet::new(),
-            host_start: Instant::now(),
+            host_start: Kept(Instant::now()),
             misc9_time_diag_count: 0,
             misc9_last_pointed_value: None,
             misc9_fixed_step: Self::parse_fixed_clock_step_env(),
@@ -1318,19 +1341,19 @@ impl Eapp {
             async_file_offsets: HashMap::new(),
             retail_io: Default::default(),
             retail_gl: None,
-            control: None,
+            control: Kept(None),
             now_playing: Vec::new(),
             pending_stream_name: None,
             metadata_playlist: 0,
-            music: None,
+            music: Kept(None),
             now_playing_index: None,
             player_state: 0,
             player_started_frame: 0,
             player_end_frame: None,
             player_paused_at: None,
             player_repeat: 0,
-            frame_period: None,
-            last_frame_at: None,
+            frame_period: Kept(None),
+            last_frame_at: Kept(None),
             virtual_clock_last: 0,
             next_async_file_handle: 1,
             filesystem_open_files: HashMap::new(),
@@ -1347,17 +1370,18 @@ impl Eapp {
             vortex_sfx_paths: Vec::new(),
             vortex_sfx_bind_index: 0,
             holdem_sfx_paths: Vec::new(),
-            audio_events: Arc::new(Mutex::new(VecDeque::new())),
-            live_touch: Arc::new(Mutex::new(None)),
+            audio_events: Kept(Arc::new(Mutex::new(VecDeque::new()))),
+            live_touch: Kept(Arc::new(Mutex::new(None))),
             last_frame_result: 0,
             guest_quit: false,
             hle_ok: [None; 2],
-            hle_check: env_os("FLIWHEEL_HLE_CHECK").is_some(),
-            hle_pending: None,
+            hle_check: Kept(env_os("FLIWHEEL_HLE_CHECK").is_some()),
+            hle_pending: Kept(None),
             hle_checked: (0, 0),
+            save_files: Kept(Default::default()),
             async_dir_entries: Vec::new(),
-            gl_trace_frames: None,
-            gl_capture: None,
+            gl_trace_frames: Kept(None),
+            gl_capture: Kept(None),
             staged_file_generation: 0,
             halted: false,
             live_gl: Self::maybe_init_live_gl(game_id),
@@ -1655,7 +1679,7 @@ impl Eapp {
     /// Set an inclusive frame window in which to log every OpenGLES call with
     /// full args + return address. Used for Option A diagnostics.
     pub fn set_gl_trace_window(&mut self, start: u64, end: u64) {
-        self.gl_trace_frames = Some((start, end));
+        *self.gl_trace_frames = Some((start, end));
     }
 
     /// Enable bounded JSON-friendly OpenGLES trace capture.
@@ -1666,7 +1690,7 @@ impl Eapp {
         stack_snapshot_len: usize,
         pointer_snapshot_len: usize,
     ) {
-        self.gl_capture = Some(GlTraceRecorder::new(
+        *self.gl_capture = Some(GlTraceRecorder::new(
             start_frame,
             end_frame,
             stack_snapshot_len,
@@ -2234,7 +2258,7 @@ impl Eapp {
     #[inline(always)]
     fn step_guest(&mut self) -> FatalMemResult<()> {
         let pc = self.cpu.pc();
-        if self.hle_check {
+        if *self.hle_check {
             self.hle_check_exit(pc);
         }
         self.record_pc(pc);
@@ -2371,18 +2395,18 @@ impl Eapp {
             }
             if let Some(lp) = hle_blit::Loop::at(pc) {
                 if self.hle_loop_enabled(lp) {
-                    if !self.hle_check {
+                    if !*self.hle_check {
                         if let Some((steps, _)) = self.hle_loop(lp, false) {
                             self.record_pc(pc);
                             n += steps;
                             continue;
                         }
                     } else if self.hle_pending.is_none() {
-                        self.hle_pending = self.hle_loop(lp, true).map(|(_, out)| (lp, out));
+                        *self.hle_pending = self.hle_loop(lp, true).map(|(_, out)| (lp, out));
                     }
                 }
             }
-            if self.hle_check {
+            if *self.hle_check {
                 self.hle_check_exit(pc);
             }
             self.record_pc(pc);
@@ -4302,7 +4326,7 @@ impl Eapp {
             texture: Some(Texture {
                 width,
                 height,
-                pixels,
+                pixels: Shared::new(pixels),
             }),
             tex_name,
         };
@@ -7707,27 +7731,27 @@ impl Eapp {
     /// With `lockstep`, the guest advances only while a `wait` is pending.
     pub fn enable_control(&mut self, addr: &str, lockstep: bool) -> std::io::Result<()> {
         let rx = control::spawn(addr)?;
-        self.control = Some(control::ControlState::new(rx, lockstep));
+        *self.control = Some(control::ControlState::new(rx, lockstep));
         info!(target: "EAPP", "control channel listening on {}", addr);
         Ok(())
     }
 
     /// Pace guest frames to `fps` (headed play); `None` or 0 runs unthrottled.
     pub fn set_frame_rate(&mut self, fps: Option<f64>) {
-        self.frame_period = fps
+        *self.frame_period = fps
             .filter(|f| *f > 0.0)
             .map(|f| std::time::Duration::from_secs_f64(1.0 / f));
     }
 
     fn pace_frame(&mut self) {
-        let Some(period) = self.frame_period else { return };
-        if let Some(last) = self.last_frame_at {
+        let Some(period) = *self.frame_period else { return };
+        if let Some(last) = *self.last_frame_at {
             let elapsed = last.elapsed();
             if elapsed < period {
                 std::thread::sleep(period - elapsed);
             }
         }
-        self.last_frame_at = Some(Instant::now());
+        *self.last_frame_at = Some(Instant::now());
     }
 
     /// Drain control requests and answer frame waiters. Runs once per guest
@@ -7843,6 +7867,47 @@ impl Eapp {
                         ctl.traces.push((addr, count));
                     }
                     format!("ok frame {} tracing {:#010x} x{}", frame, addr, count)
+                }
+                control::ControlCmd::State { load, slot } => {
+                    let t = Instant::now();
+                    if load {
+                        let st = self.control.as_ref().unwrap().states.get(&slot).cloned();
+                        match st.map(|s| self.load_state(&s)) {
+                            Some(Ok(())) => format!("ok loaded slot {} frame {} in {:?}", slot, self.frame_counter, t.elapsed()),
+                            Some(Err(e)) => format!("error {}", e),
+                            None => format!("error slot {} is empty", slot),
+                        }
+                    } else {
+                        match self.save_state() {
+                            Ok(s) => {
+                                let n = s.blob_len();
+                                self.control.as_mut().unwrap().states.insert(slot, s);
+                                format!("ok saved slot {} frame {} blob {} bytes in {:?}", slot, frame, n, t.elapsed())
+                            }
+                            Err(e) => format!("error {}", e),
+                        }
+                    }
+                }
+                control::ControlCmd::StateFile { load, path } => {
+                    let t = Instant::now();
+                    if load {
+                        let r = fs::read(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|b| self.state_from_file(&b))
+                            .and_then(|s| self.load_state(&s));
+                        match r {
+                            Ok(()) => format!("ok loaded {} frame {} in {:?}", path, self.frame_counter, t.elapsed()),
+                            Err(e) => format!("error {}", e),
+                        }
+                    } else {
+                        let r = self
+                            .save_state_file()
+                            .and_then(|b| fs::write(&path, &b).map(|_| b.len()).map_err(|e| e.to_string()));
+                        match r {
+                            Ok(n) => format!("ok saved {} ({} bytes) frame {} in {:?}", path, n, frame, t.elapsed()),
+                            Err(e) => format!("error {}", e),
+                        }
+                    }
                 }
             };
             let _ = req.reply.send(reply);
@@ -8343,7 +8408,7 @@ impl Eapp {
                     t.duration_ms
                 );
             }
-            self.music = Some(lib);
+            *self.music = Some(lib);
         }
         self.music.as_ref().unwrap()
     }
@@ -11042,6 +11107,29 @@ impl Eapp {
         thread_local! {
             static CACHE: std::cell::Cell<(u64, [u32; 6])> = std::cell::Cell::new((u64::MAX, [0; 6]));
         }
+        // Under the frame-locked clock the date and time are frame-locked too
+        // (from FLIWHEEL_FIXED_TIME, Unix seconds, default 2009-06-01 12:00
+        // UTC), so scripted runs of real-time games repeat exactly.
+        if self.virtual_clock() {
+            let start: i64 = fliwheel_var("FIXED_TIME")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(1_243_857_600);
+            let t = chrono::DateTime::from_timestamp(start + (self.frame_counter / 30) as i64, 0)
+                .unwrap_or_default();
+            let fields = [
+                t.second(),
+                t.minute(),
+                t.hour(),
+                t.day(),
+                t.month0(),
+                (t.year() - 1900) as u32,
+            ];
+            for (idx, val) in fields.iter().copied().enumerate() {
+                let _ = self.write_guest_u32(out.wrapping_add((idx as u32) * 4), val);
+            }
+            return 1;
+        }
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -13632,7 +13720,7 @@ impl Eapp {
     /// Remember `pc` in a fixed ring (runs once per instruction).
     #[inline]
     fn record_pc(&mut self, pc: u32) {
-        let (ring, next) = &mut self.recent_pcs;
+        let (ring, next) = &mut *self.recent_pcs;
         let last = (*next + RECENT_PC_LIMIT - 1) % RECENT_PC_LIMIT;
         if ring[last] == pc {
             return;
@@ -13642,7 +13730,7 @@ impl Eapp {
     }
 
     fn format_recent_pcs(&self) -> String {
-        let (ring, next) = &self.recent_pcs;
+        let (ring, next) = &*self.recent_pcs;
         (0..RECENT_PC_LIMIT)
             .map(|i| ring[(next + i) % RECENT_PC_LIMIT])
             .filter(|&pc| pc != 0)

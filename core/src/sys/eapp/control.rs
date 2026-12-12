@@ -16,6 +16,8 @@
 //! wait FRAMES                reply once that many guest frames have run
 //! shot PATH                  write the presented 320x240 frame (.png or .ppm)
 //! release                    drop every active hold
+//! state save|load SLOT       save states kept in memory
+//! statefile save|load PATH   save states in files
 //! quit                       stop the emulator
 //! ```
 //! Several commands may be joined with `;` on one line; replies are joined
@@ -39,6 +41,10 @@ pub(super) enum ControlCmd {
     Peek { addr: u32, len: u32 },
     /// Log the registers the next N times the guest reaches a PC: `trace ADDR [N]`.
     Trace { addr: u32, count: u32 },
+    /// `state save|load SLOT`: save states held in memory.
+    State { load: bool, slot: u32 },
+    /// `statefile save|load PATH`: save states in files.
+    StateFile { load: bool, path: String },
 }
 
 pub(super) struct ControlRequest {
@@ -108,6 +114,22 @@ fn parse(line: &str) -> Result<ControlCmd, String> {
             }
         }
         "quit" | "exit" => Ok(ControlCmd::Quit),
+        "state" | "statefile" => {
+            let load = match it.next() {
+                Some("save") => false,
+                Some("load") => true,
+                _ => return Err(format!("{verb} save|load ...")),
+            };
+            if verb == "state" {
+                Ok(ControlCmd::State { load, slot: num(it.next(), 0)? as u32 })
+            } else {
+                let path = it.collect::<Vec<_>>().join(" ");
+                if path.is_empty() {
+                    return Err("statefile needs a path".into());
+                }
+                Ok(ControlCmd::StateFile { load, path })
+            }
+        }
         other => Err(format!("unknown command {other:?}")),
     }
 }
@@ -167,16 +189,18 @@ pub(super) struct ControlState {
     pub touch: Option<(u8, u64)>,
     /// (guest PC, hits left) whose registers are logged when reached.
     pub traces: Vec<(u32, u32)>,
+    /// `state save N` slots, held in memory.
+    pub states: std::collections::HashMap<u32, super::EmuState>,
 }
 
 impl ControlState {
     pub fn new(rx: Receiver<ControlRequest>, lockstep: bool) -> Self {
-        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep, touch: None, traces: Vec::new() }
+        ControlState { rx, holds: Vec::new(), wheel: Vec::new(), waiters: Vec::new(), lockstep, touch: None, traces: Vec::new(), states: Default::default() }
     }
 }
 
 /// Encode a 0RGB framebuffer as PNG (8-bit RGB, stored deflate blocks).
-pub(super) fn encode_png(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
+pub fn encode_png(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
     fn crc32(data: &[u8]) -> u32 {
         let mut crc = 0xffff_ffffu32;
         for &b in data {

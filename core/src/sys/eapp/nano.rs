@@ -28,6 +28,7 @@ const NANO_FB_BYTES: u32 = 320 * 240 * 2;
 /// is the firmware's 0x20-byte object: name pointer at +0x04, two 10-byte
 /// fields at +0x08 and +0x12 (the created / last-used stamps), id at +0x1c.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct NanoUser {
     id: u16,
     name: String,
@@ -35,6 +36,7 @@ pub(super) struct NanoUser {
 }
 
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct NanoUsers {
     loaded: bool,
     users: Vec<NanoUser>,
@@ -44,7 +46,7 @@ pub(super) struct NanoUsers {
 impl NanoUsers {
     /// System-wide, like the iPod's: `$FLIWHEEL_SAVE_ROOT/users.txt` for a
     /// test run, else beside `keys.txt` (`<data dir>/fliwheel/users.txt`).
-    fn path() -> Option<std::path::PathBuf> {
+    pub(super) fn path() -> Option<std::path::PathBuf> {
         if let Some(root) = super::fliwheel_var_os("SAVE_ROOT") {
             return Some(std::path::PathBuf::from(root).join("users.txt"));
         }

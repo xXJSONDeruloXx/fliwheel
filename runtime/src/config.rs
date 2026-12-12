@@ -33,6 +33,10 @@ pub struct Settings {
     pub show_buttons: bool,
     /// The game's frame rate in a corner of the screen.
     pub show_fps: bool,
+    /// Keep the last stretch of play in memory so it can be rewound.
+    pub rewind: bool,
+    /// Fast-forward speed: a multiple of normal (0 = as fast as the device can).
+    pub ff_speed: u32,
     /// Keyboard bindings: wheel input name -> `KeyboardEvent.key` values.
     pub keys: HashMap<String, Vec<String>>,
     /// Wheel turn per gamepad shoulder press or keyboard turn key.
@@ -51,6 +55,8 @@ impl Default for Settings {
             haptics: true,
             show_buttons: true,
             show_fps: false,
+            rewind: true,
+            ff_speed: 4,
             keys: default_keys(),
             turn_step: 2.0,
             games: HashMap::new(),
@@ -69,6 +75,10 @@ pub fn default_keys() -> HashMap<String, Vec<String>> {
         ("turn_back", k(&["q", "["])),
         ("turn_fwd", k(&["e", "]"])),
         ("pause", k(&["Escape"])),
+        ("rewind", k(&["r"])),
+        ("fast", k(&["f", "Tab"])),
+        ("quick_save", k(&["F5"])),
+        ("quick_load", k(&["F9"])),
     ]
     .into_iter()
     .map(|(a, b)| (a.to_string(), b))
@@ -80,10 +90,17 @@ pub fn path(data_dir: &Path) -> PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> Settings {
-    std::fs::read_to_string(path(data_dir))
+    let mut s: Settings = std::fs::read_to_string(path(data_dir))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Actions added since the bindings were saved get their default keys, unless
+    // the player already put those keys on something else.
+    let taken: std::collections::HashSet<String> = s.keys.values().flatten().cloned().collect();
+    for (name, keys) in default_keys() {
+        s.keys.entry(name).or_insert_with(|| keys.into_iter().filter(|k| !taken.contains(k)).collect());
+    }
+    s
 }
 
 pub fn save(data_dir: &Path, s: &Settings) -> std::io::Result<()> {

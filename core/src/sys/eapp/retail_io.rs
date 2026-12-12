@@ -69,23 +69,110 @@ const STORE_REFUSED: u32 = 8;
 
 #[derive(Debug)]
 struct OpenFile {
-    bytes: Vec<u8>,
+    bytes: super::state::Shared<Vec<u8>>,
     position: usize,
     path: PathBuf,
     name: String,
     /// Opened in the user area (open mode 1).
     user: bool,
     written: bool,
+    /// `bytes` were read whole from `path` (not an entry in a pack): a save
+    /// state written to a file can refer to the file instead of copying it.
+    whole_file: bool,
+}
+
+/// An open file's contents in a save state: inline, or (for a game file read
+/// whole and not changed since) where to read them again.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum FileBytes {
+    Inline(super::state::Shared<Vec<u8>>),
+    Disk { len: u64, check: u64 },
+}
+
+/// Size and a hash of the start, middle and end: enough to notice a game file
+/// replaced since a state was saved, without hashing all of it.
+fn sample_check(b: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let n = b.len();
+    let w = 64 * 1024;
+    b.len().hash(&mut h);
+    b[..n.min(w)].hash(&mut h);
+    b[n / 2..(n / 2 + w).min(n)].hash(&mut h);
+    b[n.saturating_sub(w)..].hash(&mut h);
+    h.finish()
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OpenFileRepr {
+    bytes: FileBytes,
+    position: usize,
+    path: PathBuf,
+    name: String,
+    user: bool,
+    written: bool,
+    whole_file: bool,
+}
+
+impl serde::Serialize for OpenFile {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let bytes = if super::state::writing_state_file() && self.whole_file && !self.written {
+            FileBytes::Disk { len: self.bytes.len() as u64, check: sample_check(&self.bytes) }
+        } else {
+            FileBytes::Inline(self.bytes.clone())
+        };
+        OpenFileRepr {
+            bytes,
+            position: self.position,
+            path: self.path.clone(),
+            name: self.name.clone(),
+            user: self.user,
+            written: self.written,
+            whole_file: self.whole_file,
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OpenFile {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let r = OpenFileRepr::deserialize(d)?;
+        let bytes = match r.bytes {
+            FileBytes::Inline(b) => b,
+            FileBytes::Disk { len, check } => {
+                let b = fs::read(&r.path).map_err(|_| D::Error::custom(format!("the game file {} is missing", r.path.display())))?;
+                if b.len() as u64 != len || sample_check(&b) != check {
+                    return Err(D::Error::custom(format!(
+                        "the game file {} changed since this state was saved",
+                        r.path.display()
+                    )));
+                }
+                super::state::Shared::new(b)
+            }
+        };
+        Ok(OpenFile {
+            bytes,
+            position: r.position,
+            path: r.path,
+            name: r.name,
+            user: r.user,
+            written: r.written,
+            whole_file: r.whole_file,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct StoreEntry {
     name: String,
-    bytes: Vec<u8>,
+    bytes: super::state::Shared<Vec<u8>>,
     open: bool,
 }
 
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct RetailAsyncIo {
     files: Vec<OpenFile>,
     handle_by_object: HashMap<u32, u32>,
@@ -440,13 +527,15 @@ impl Eapp {
                     0
                 } else {
                     self.note_audio_asset_path(&path);
+                    let whole_file = path.is_file();
                     self.retail_register(OpenFile {
-                        bytes,
+                        bytes: super::state::Shared::new(bytes),
                         position: 0,
                         path,
                         name: name.clone(),
                         user,
                         written: false,
+                        whole_file,
                     })
                 }
             }
@@ -455,12 +544,13 @@ impl Eapp {
         let handle = if handle == 0 && !user {
             match self.retail_pack_entry(&name) {
                 Some((path, bytes)) => self.retail_register(OpenFile {
-                    bytes,
+                    bytes: super::state::Shared::new(bytes),
                     position: 0,
                     path,
                     name: name.clone(),
                     user,
                     written: false,
+                    whole_file: false,
                 }),
                 None => 0,
             }
@@ -705,7 +795,7 @@ impl Eapp {
                 self.retail_io.store.len() - 1
             }
         };
-        self.retail_io.store[slot] = StoreEntry { name: name.clone(), bytes: Vec::new(), open: true };
+        self.retail_io.store[slot] = StoreEntry { name: name.clone(), bytes: super::state::Shared::new(Vec::new()), open: true };
         if record != 0 {
             self.write_guest_u32(record, slot as u32 + 1);
         }

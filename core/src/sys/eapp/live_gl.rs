@@ -116,6 +116,7 @@ pub fn indexed_quad_group_count(mode: u32, count: usize) -> Option<usize> {
 /// A live texture upload captured at ordinal-99 call time. Pixel bytes are
 /// copied immediately from guest memory; row order is preserved as uploaded.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LiveGlUpload {
     pub index: usize,
     pub target: u32,
@@ -138,6 +139,7 @@ pub struct LiveGlUpload {
 /// A vertex array definition recorded from ordinal-137. Unknown slots are
 /// preserved verbatim without assigning unsupported semantic names.
 #[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LiveArrayDef {
     pub array_index: u32,
     pub component_count: u32,
@@ -150,6 +152,7 @@ pub struct LiveArrayDef {
 
 /// One decoded ordinal-37 draw, recorded for diagnostics and comparison.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LiveDrawRecord {
     pub draw_index: usize,
     pub handle: u32,
@@ -196,6 +199,7 @@ pub struct CompletedFrame {
 
 /// Persistent per-eapp live graphics state, sufficient for the observed
 /// Tetris stream. Stored on `Eapp` only when the experimental flag is set.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LiveGlState {
     pub uploads: Vec<LiveGlUpload>,
     /// Material handle -> upload index for texture objects decoded from
@@ -424,7 +428,7 @@ impl LiveGlState {
             let texture = Texture {
                 width: decoded.width,
                 height: decoded.height,
-                pixels: decoded.pixels,
+                pixels: super::state::Shared::new(decoded.pixels),
             };
             let (source_format, pixel_type) = manifest_gl_format(format);
             self.uploads.push(LiveGlUpload {
@@ -891,7 +895,7 @@ impl LiveGlState {
             }
         }
 
-        let texture = Texture { width, height, pixels };
+        let texture = Texture { width, height, pixels: super::state::Shared::new(pixels) };
         if let Some(upload) = self
             .uploads
             .iter_mut()
@@ -1015,7 +1019,7 @@ impl LiveGlState {
     pub fn upload_pixel_fingerprint(&self, upload_index: usize) -> Option<u64> {
         let texture = self.uploads.get(upload_index)?.texture.as_ref()?;
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for pixel in &texture.pixels {
+        for pixel in texture.pixels.iter() {
             for byte in [pixel.r, pixel.g, pixel.b, pixel.a] {
                 hash ^= u64::from(byte);
                 hash = hash.wrapping_mul(0x0000_0100_0000_01b3);

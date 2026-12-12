@@ -29,6 +29,13 @@ ships no games and no keys: you bring the copies you own.
   keyboard (Enter select, Backspace menu, arrows, Q/E turn, Esc pause menu) or a
   controller (A select, B menu, D-pad, shoulders or the right stick turn the
   wheel, Start pauses). Housings: white, black, or the screen alone.
+- **Save states, rewind, fast-forward:** save and load from the pause menu, in
+  a quick slot and eight more, each with a picture of the moment (F5 and F9
+  for the quick slot). A state is the whole moment, the game's own save files
+  included. Hold the rewind button on the device, R or a controller's left
+  trigger to go back through the last stretch of play; hold F, Tab or the right
+  trigger to fast-forward (2×, 4×, 8× or as fast as it goes, in Settings), or
+  tap the fast-forward button to leave it on.
 - **Android:** full screen, the handheld's own buttons and sticks work, and on
   dual-screen handhelds the game shows on the top screen with the wheel on the
   bottom one. Copy games to
@@ -171,7 +178,10 @@ resting on the wheel: `right` `top` `left` `bottom` or the position byte; LOST
 walks this way), `wait FRAMES`, `shot PATH`
 (`.png` or `.ppm`), `release`, `quit`. For debugging, `peek ADDR [LEN]` dumps
 guest memory (hex address) and `trace ADDR [N]` logs the registers the next N
-times the guest reaches that PC. It works headed and `--headless`.
+times the guest reaches that PC. `state save|load N` keeps save states in
+memory and `statefile save|load PATH` in files: with `FLIWHEEL_VIRTUAL_CLOCK=1`
+a run continued from a state repeats the original frame for frame. It works
+headed and `--headless`.
 Headless control runs are lockstep: the guest only advances during a `wait`, so an agent can inspect and act between frames (`FLIWHEEL_CONTROL_LOCKSTEP=0` runs freely).
 Headed play is paced to 30 guest frames per second (`FLIWHEEL_FPS`, 0 for
 unthrottled); headless runs are not paced.
