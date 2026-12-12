@@ -1218,6 +1218,12 @@ impl RetailGl {
                 }
             );
         }
+        if self.trace && std::env::var_os("FLIWHEEL_RETAIL_GL_TRACE_VERTS").is_some() {
+            for p in &v {
+                eprintln!("  v x={:.3} y={:.3} u={:.3} v={:.3}", p.x, p.y, p.u, p.w);
+            }
+            eprintln!("  one_to_one={one_to_one}");
+        }
         for t in tris {
             self.fill_triangle(&v[t[0]], &v[t[1]], &v[t[2]], textured, one_to_one);
         }
@@ -1245,6 +1251,41 @@ impl RetailGl {
         }
         let colour_array = self.attr_enabled[2] && self.arrays[2].is_some();
         let flip = !(self.proj_flips_y && !self.transforming());
+        // The texels this triangle maps, so filtering never reaches past them. Titles cut large
+        // sprites into tiles from one atlas, and a fixed-point projection (CSI Miami scales x by
+        // 409/409.6) leaves a tile's last pixel a fraction past its edge: unclamped, that pixel
+        // blended in the transparent atlas column beside the tile and drew a pale seam through
+        // characters and panels. Axis-aligned quads split into two triangles each span the whole
+        // quad's texture rectangle, so per-triangle bounds are the quad's.
+        let tex_bounds = |lo: f32, hi: f32, size: usize| -> (usize, usize) {
+            let last = size.saturating_sub(1);
+            let lo_t = (lo.floor().max(0.0) as usize).min(last);
+            let hi_t = ((hi.ceil() as isize - 1).max(lo_t as isize) as usize).min(last);
+            (lo_t, hi_t)
+        };
+        // Whether this triangle copies texels 1:1, judged on its own corners. Deciding it once
+        // per draw from the whole draw's extents failed for a background built from atlas tiles
+        // in one draw (CSI Miami's crime scenes): the tiles' texture extents are unrelated to
+        // their screen extents, so the answer flipped as the camera moved and the scene
+        // alternated between sharp and blurred every other frame.
+        let one_to_one = one_to_one || (textured && {
+            let ext = |f: fn(&Vertex) -> f32| {
+                let (lo, hi) = [a, b, c].iter().map(|p| f(p)).fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+                hi - lo
+            };
+            let (pw, ph) = (ext(|p| p.x), ext(|p| p.y));
+            let (uw, vh) = (ext(|p| p.u), ext(|p| p.w));
+            pw > 0.5 && ph > 0.5 && (uw / pw - 1.0).abs() < 0.02 && (vh / ph - 1.0).abs() < 0.02
+        });
+        let (u_rect, v_rect) = if textured {
+            let t = &self.textures[&self.bound_texture_u0];
+            (
+                tex_bounds(a.u.min(b.u).min(c.u), a.u.max(b.u).max(c.u), t.w),
+                tex_bounds(a.w.min(b.w).min(c.w), a.w.max(b.w).max(c.w), t.h),
+            )
+        } else {
+            ((0, 0), (0, 0))
+        };
         for py in min_y..=(max_y as usize) {
             for px in min_x..=(max_x as usize) {
                 let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -1271,10 +1312,10 @@ impl RetailGl {
                     // Coordinates are in texels on this driver whatever the
                     // target; sample bilinearly at texel centres, weighting
                     // colour by alpha so colour-keyed magenta drops out.
-                    let sx = (fu - 0.5).max(0.0).min((t.w - 1) as f32);
-                    let sy = (fv - 0.5).max(0.0).min((t.h - 1) as f32);
+                    let sx = (fu - 0.5).max(u_rect.0 as f32).min(u_rect.1 as f32);
+                    let sy = (fv - 0.5).max(v_rect.0 as f32).min(v_rect.1 as f32);
                     let (x0, y0) = (sx as usize, sy as usize);
-                    let (x1, y1) = ((x0 + 1).min(t.w - 1), (y0 + 1).min(t.h - 1));
+                    let (x1, y1) = ((x0 + 1).min(u_rect.1), (y0 + 1).min(v_rect.1));
                     let (dx, dy) = (sx - x0 as f32, sy - y0 as f32);
                     let at = |x: usize, y: usize| (y * t.w + x) * 4;
                     let (p00, p10, p01, p11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));

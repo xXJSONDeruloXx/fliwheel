@@ -152,6 +152,8 @@ status = { g5 = "playable", nano = "playable" }
 ["22014"]
 title = "CSI Miami"
 status = { g5 = "playable", nano = "playable" }
+# "Touch the Click Wheel in the desired direction": scenes pan only by finger position.
+wheel = "touch"
 
 ["22020"]
 title = "Asphalt 4"
