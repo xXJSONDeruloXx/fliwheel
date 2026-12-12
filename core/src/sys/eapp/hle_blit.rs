@@ -23,12 +23,20 @@ pub(super) enum Loop {
     Span,
     /// The bilinear-filtered, colour-modulated span, 0x18093204..0x18093648.
     Bilinear,
+    /// The alpha-masked solid-colour span, 0x1809b7d8..0x1809b864.
+    Fill,
+    /// The bilinear-filtered coverage mask over a solid colour, 0x1808bc30..0x1808bd80.
+    Mask,
 }
 
 pub(super) const SPAN_PC: u32 = 0x1809_daf4;
 const SPAN_EXIT: u32 = 0x1809_dbf4;
 pub(super) const BILINEAR_PC: u32 = 0x1809_3204;
 const BILINEAR_EXIT: u32 = 0x1809_3648;
+pub(super) const FILL_PC: u32 = 0x1809_b7d8;
+const FILL_EXIT: u32 = 0x1809_b864;
+pub(super) const MASK_PC: u32 = 0x1808_bc30;
+const MASK_EXIT: u32 = 0x1808_bd80;
 
 const SPAN_CODE: [u32; 64] = [
     0xe1a00fcc, 0xe08c0820, 0xe1a00840, 0xe59d6010, 0xe1000e8b, 0xe0868080,
@@ -93,11 +101,39 @@ const BILINEAR_CODE: [u32; 273] = [
     0xe2500001, 0xe58d003c, 0x1afffeee,
 ];
 
+const FILL_CODE: [u32; 35] = [
+    0xe1a00fc3, 0xe59d4010, 0xe0830820, 0xe1a00840, 0xe1000488, 0xe59d4014,
+    0xe7d40000, 0xe59d4018, 0xe1a00400, 0xe12004a0, 0xe3500000, 0x0a000012,
+    0xe35000fe, 0xa1c1e0b0, 0xaa00000f, 0xe1d150b0, 0xe2054b3e, 0xe0496404,
+    0xe1244086, 0xe2046b3e, 0xe2054e7e, 0xe04a7404, 0xe1244087, 0xe205501f,
+    0xe04b7405, 0xe1205087, 0xe2044e7e, 0xe1864004, 0xe200001f, 0xe1840000,
+    0xe1c100b0, 0xe25cc001, 0xe2811002, 0xe0833002, 0x1affffdc,
+];
+
+const MASK_CODE: [u32; 84] = [
+    0xe1b05843, 0xe59d4020, 0xe3a06000, 0x43a06001, 0x43a05000, 0xe1550004,
+    0xa59d4008, 0xa3a06001, 0xa2445001, 0xe1b04841, 0xe59da01c, 0xe3a07000,
+    0x43a07001, 0x43a04000, 0xe154000a, 0xa2494001, 0xe10a4985, 0xa3a07001,
+    0xe28a5001, 0xe08c400a, 0xe08aa009, 0xe08cb00a, 0xe3570000, 0xe28aa001,
+    0xe08ca00a, 0xe08c5005, 0x11a05004, 0x11a0a00b, 0xe3560000, 0x11a0b004,
+    0x11a0a005, 0xe5da7000, 0xe5d55000, 0xe5d44000, 0xe5db6000, 0xe045a004,
+    0xe1a05801, 0xe1a05825, 0xe0477006, 0xe00a0a95, 0xe0050597, 0xe08a4804,
+    0xe0855806, 0xe1a05825, 0xe1a06803, 0xe1a06826, 0xe0455824, 0xe0244596,
+    0xe59d500c, 0xe1a04404, 0xe1a04c24, 0xe1a04404, 0xe12405a4, 0xe3540000,
+    0x0a000015, 0xe35400fe, 0xa1c020b0, 0xaa000012, 0xe1d060b0, 0xe59d7018,
+    0xe2065b3e, 0xe0477405, 0xe1255487, 0xe59da014, 0xe2057b3e, 0xe2065e7e,
+    0xe04aa405, 0xe125548a, 0xe59da010, 0xe206601f, 0xe04aa406, 0xe124648a,
+    0xe2055e7e, 0xe1875005, 0xe204401f, 0xe1854004, 0xe1c040b0, 0xe59d4004,
+    0xe2588001, 0xe0811004, 0xe59d4000, 0xe2800002, 0xe0833004, 0x1affffab,
+];
+
 impl Loop {
     pub(super) fn at(pc: u32) -> Option<Loop> {
         match pc {
             SPAN_PC => Some(Loop::Span),
             BILINEAR_PC => Some(Loop::Bilinear),
+            FILL_PC => Some(Loop::Fill),
+            MASK_PC => Some(Loop::Mask),
             _ => None,
         }
     }
@@ -105,12 +141,16 @@ impl Loop {
         match self {
             Loop::Span => (SPAN_PC, &SPAN_CODE),
             Loop::Bilinear => (BILINEAR_PC, &BILINEAR_CODE),
+            Loop::Fill => (FILL_PC, &FILL_CODE),
+            Loop::Mask => (MASK_PC, &MASK_CODE),
         }
     }
     pub(super) fn exit(self) -> u32 {
         match self {
             Loop::Span => SPAN_EXIT,
             Loop::Bilinear => BILINEAR_EXIT,
+            Loop::Fill => FILL_EXIT,
+            Loop::Mask => MASK_EXIT,
         }
     }
     pub(super) fn index(self) -> usize {
@@ -250,6 +290,8 @@ impl Eapp {
             let pixel = match lp {
                 Loop::Span => span_pixel(self, &mut t),
                 Loop::Bilinear => bilinear_pixel(self, &mut t),
+                Loop::Fill => fill_pixel(self, &mut t),
+                Loop::Mask => mask_pixel(self, &mut t),
             };
             let Some((cost, px)) = pixel else { break };
             if let Some((addr, v)) = px {
@@ -404,6 +446,185 @@ fn span_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> 
     let r4 = t.r[4];
     t.r[4] = t.sub_flags(r4, 1);
     t.r[12] = t.r[12].wrapping_add(r2);
+    Some((cost, out))
+}
+
+const FILL_SKIP: u64 = 16;
+const FILL_OPAQUE: u64 = 18;
+const FILL_BLEND: u64 = 35;
+
+/// One pass of the fill loop (addresses on the right): a solid colour in
+/// lr (and its channels in sb/sl/fp) through an 8-bit coverage mask.
+fn fill_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> {
+    let mut r = t.r;
+    // 7d8..7e4: the mask column from the u accumulator in r3.
+    r[0] = ((r[3] as i32).wrapping_add((((r[3] as i32) >> 31) as u32 >> 16) as i32) >> 16) as u32;
+    r[4] = t.ld(0x10);
+    r[0] = smlabb(r[8], r[4], r[0], &mut t.q); // 7e8 smlabb r0, r8, r4, r0
+    r[4] = t.ld(0x14); // 7ec
+    r[0] = e.bus.r8(r[4].wrapping_add(r[0])).ok()? as u32; // 7f0 ldrb r0, [r4, r0]
+    r[4] = t.ld(0x18); // 7f4
+    r[0] <<= 8; // 7f8
+    r[0] = smulw(r[0], r[4], false); // 7fc smulwb r0, r0, r4
+    t.sub_flags(r[0], 0); // 800 cmp r0, #0
+    let mut out = None;
+    let cost;
+    if t.z() {
+        cost = FILL_SKIP; // 804 beq
+    } else {
+        t.sub_flags(r[0], 0xfe); // 808 cmp r0, #0xfe
+        if t.ge() {
+            out = Some((r[1], r[14] as u16)); // 80c strhge lr, [r1]
+            cost = FILL_OPAQUE;
+        } else {
+            r[5] = e.bus.r16(r[1]).ok()? as u32; // 814
+            r[4] = r[5] & 0xf800; // 818
+            r[6] = r[9].wrapping_sub(r[4] << 8); // 81c sub r6, sb, r4, lsl #8
+            r[4] = smlaw(r[6], r[0], false, r[4], &mut t.q); // 820 smlawb r4, r6, r0, r4
+            r[6] = r[4] & 0xf800; // 824
+            r[4] = r[5] & 0x7e0; // 828
+            r[7] = r[10].wrapping_sub(r[4] << 8); // 82c sub r7, sl, r4, lsl #8
+            r[4] = smlaw(r[7], r[0], false, r[4], &mut t.q); // 830
+            r[5] &= 0x1f; // 834
+            r[7] = r[11].wrapping_sub(r[5] << 8); // 838 sub r7, fp, r5, lsl #8
+            r[0] = smlaw(r[7], r[0], false, r[5], &mut t.q); // 83c smlawb r0, r7, r0, r5
+            r[4] &= 0x7e0; // 840
+            r[4] |= r[6]; // 844
+            r[0] &= 0x1f; // 848
+            r[0] |= r[4]; // 84c
+            out = Some((r[1], r[0] as u16)); // 850 strh r0, [r1]
+            cost = FILL_BLEND;
+        }
+    }
+    // 854..860: subs ip, ip, #1; add r1, r1, #2; add r3, r3, r2; bne
+    r[12] = t.sub_flags(r[12], 1);
+    r[1] = r[1].wrapping_add(2);
+    r[3] = r[3].wrapping_add(r[2]);
+    t.r = r;
+    Some((cost, out))
+}
+
+const MASK_SKIP: u64 = 59;
+const MASK_OPAQUE: u64 = 62;
+const MASK_BLEND: u64 = 84;
+
+/// One pass of the mask loop (addresses on the right): a solid colour
+/// (r2, channels at sp+0x18/0x14/0x10) through a bilinear-filtered 8-bit
+/// mask at ip, row stride sb.
+fn mask_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> {
+    let mut r = t.r;
+    let (sb, ip) = (r[9], r[12]);
+    // bc30 asrs r5, r3, #16
+    let c = (r[3] >> 15) & 1;
+    r[5] = ((r[3] as i32) >> 16) as u32;
+    t.logic_flags(r[5], c);
+    r[4] = t.ld(0x20); // bc34
+    r[6] = 0; // bc38
+    if t.n() {
+        r[6] = 1; // bc3c
+        r[5] = 0; // bc40
+    }
+    t.sub_flags(r[5], r[4]); // bc44 cmp r5, r4
+    if t.ge() {
+        r[4] = t.ld(0x8); // bc48
+        r[6] = 1; // bc4c
+        r[5] = r[4].wrapping_sub(1); // bc50
+    }
+    // bc54 asrs r4, r1, #16
+    let c = (r[1] >> 15) & 1;
+    r[4] = ((r[1] as i32) >> 16) as u32;
+    t.logic_flags(r[4], c);
+    r[10] = t.ld(0x1c); // bc58
+    r[7] = 0; // bc5c
+    if t.n() {
+        r[7] = 1; // bc60
+        r[4] = 0; // bc64
+    }
+    t.sub_flags(r[4], r[10]); // bc68 cmp r4, sl
+    if t.ge() {
+        r[4] = sb.wrapping_sub(1); // bc6c
+    }
+    r[10] = smlabb(r[5], sb, r[4], &mut t.q); // bc70 smlabb sl, r5, sb, r4
+    if t.ge() {
+        r[7] = 1; // bc74
+    }
+    r[5] = r[10].wrapping_add(1); // bc78
+    r[4] = ip.wrapping_add(r[10]); // bc7c
+    r[10] = r[10].wrapping_add(sb); // bc80
+    r[11] = ip.wrapping_add(r[10]); // bc84
+    t.sub_flags(r[7], 0); // bc88 cmp r7, #0
+    r[10] = r[10].wrapping_add(1); // bc8c
+    r[10] = ip.wrapping_add(r[10]); // bc90
+    r[5] = ip.wrapping_add(r[5]); // bc94
+    if !t.z() {
+        r[5] = r[4]; // bc98
+        r[10] = r[11]; // bc9c
+    }
+    t.sub_flags(r[6], 0); // bca0 cmp r6, #0
+    if !t.z() {
+        r[11] = r[4]; // bca4
+        r[10] = r[5]; // bca8
+    }
+    r[7] = e.bus.r8(r[10]).ok()? as u32; // bcac
+    r[5] = e.bus.r8(r[5]).ok()? as u32; // bcb0
+    r[4] = e.bus.r8(r[4]).ok()? as u32; // bcb4
+    r[6] = e.bus.r8(r[11]).ok()? as u32; // bcb8
+    r[10] = r[5].wrapping_sub(r[4]); // bcbc
+    r[5] = (r[1] << 16) >> 16; // bcc0..c4
+    r[7] = r[7].wrapping_sub(r[6]); // bcc8
+    r[10] = r[5].wrapping_mul(r[10]); // bccc
+    r[5] = r[7].wrapping_mul(r[5]); // bcd0
+    r[4] = r[10].wrapping_add(r[4] << 16); // bcd4
+    r[5] = r[5].wrapping_add(r[6] << 16); // bcd8
+    r[5] >>= 16; // bcdc
+    r[6] = (r[3] << 16) >> 16; // bce0..e4
+    r[5] = r[5].wrapping_sub(r[4] >> 16); // bce8
+    r[4] = r[6].wrapping_mul(r[5]).wrapping_add(r[4]); // bcec mla r4, r6, r5, r4
+    r[5] = t.ld(0xc); // bcf0
+    r[4] <<= 8; // bcf4
+    r[4] >>= 24; // bcf8
+    r[4] <<= 8; // bcfc
+    r[4] = smulw(r[4], r[5], false); // bd00 smulwb r4, r4, r5
+    t.sub_flags(r[4], 0); // bd04
+    let mut out = None;
+    let cost;
+    if t.z() {
+        cost = MASK_SKIP;
+    } else {
+        t.sub_flags(r[4], 0xfe); // bd0c
+        if t.ge() {
+            out = Some((r[0], r[2] as u16)); // bd10 strhge r2, [r0]
+            cost = MASK_OPAQUE;
+        } else {
+            r[6] = e.bus.r16(r[0]).ok()? as u32; // bd18
+            r[7] = t.ld(0x18); // bd1c
+            r[5] = r[6] & 0xf800; // bd20
+            r[7] = r[7].wrapping_sub(r[5] << 8); // bd24
+            r[5] = smlaw(r[7], r[4], false, r[5], &mut t.q); // bd28 smlawb r5, r7, r4, r5
+            r[10] = t.ld(0x14); // bd2c
+            r[7] = r[5] & 0xf800; // bd30
+            r[5] = r[6] & 0x7e0; // bd34
+            r[10] = r[10].wrapping_sub(r[5] << 8); // bd38
+            r[5] = smlaw(r[10], r[4], false, r[5], &mut t.q); // bd3c
+            r[10] = t.ld(0x10); // bd40
+            r[6] &= 0x1f; // bd44
+            r[10] = r[10].wrapping_sub(r[6] << 8); // bd48
+            r[4] = smlaw(r[10], r[4], false, r[6], &mut t.q); // bd4c smlawb r4, sl, r4, r6
+            r[5] &= 0x7e0; // bd50
+            r[5] |= r[7]; // bd54
+            r[4] &= 0x1f; // bd58
+            r[4] |= r[5]; // bd5c
+            out = Some((r[0], r[4] as u16)); // bd60
+            cost = MASK_BLEND;
+        }
+    }
+    r[4] = t.ld(0x4); // bd64
+    r[8] = t.sub_flags(r[8], 1); // bd68 subs r8, r8, #1
+    r[1] = r[1].wrapping_add(r[4]); // bd6c
+    r[4] = t.ld(0x0); // bd70
+    r[0] = r[0].wrapping_add(2); // bd74
+    r[3] = r[3].wrapping_add(r[4]); // bd78
+    t.r = r;
     Some((cost, out))
 }
 
