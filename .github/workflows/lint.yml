@@ -17,4 +17,5 @@ jobs:
         with:
           components: clippy
       # The Tauri app needs each platform's webview libraries; the release workflow builds it.
-      - run: cargo clippy --workspace --exclude fliwheel-app --all-targets --all-features
+      # The vendored ipod-emulator crates are left out: their tests need research fixtures not vendored.
+      - run: cargo clippy --workspace --exclude fliwheel-app --exclude ipod-machine --exclude arm7tdmi --all-targets --all-features
