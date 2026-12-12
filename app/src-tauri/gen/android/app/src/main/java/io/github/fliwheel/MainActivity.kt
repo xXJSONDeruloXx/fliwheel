@@ -52,6 +52,27 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // Sleep, the home screen or another app: pause the game and silence it. Android keeps the
+  // WebView's audio and timers running otherwise, so the game played on with its music looping.
+  override fun onPause() {
+    suspendPage(true)
+    super.onPause()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    suspendPage(false)
+  }
+
+  /** The game page may be the library's `player` iframe or the window itself. */
+  private fun suspendPage(asleep: Boolean) {
+    webView?.evaluateJavascript(
+      "(function(){var f=document.getElementById('player');" +
+        "var w=(f&&f.contentWindow&&f.contentWindow.__fwSuspend)?f.contentWindow:window;" +
+        "if(w.__fwSuspend)w.__fwSuspend($asleep);})()", null
+    )
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) immersive()

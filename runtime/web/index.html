@@ -244,6 +244,7 @@
     </div>
   </div>
 </div>
+<script src="/housings.js"></script>
 <script src="/ipod.js"></script>
 <script>
 "use strict";
@@ -340,26 +341,43 @@ addEventListener("pointerdown", wake);
 function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = "none", 1800); }
 
 // ---------- housing ----------
-const HOUSINGS = ["white", "black", "screen"];
+// The iPod classic's white and black, the screen alone, and every iPod nano colour
+// (housings.js). A colour sets the shell's tones, the wheel and its labels.
+const HOUSING = window.FLIWHEEL_HOUSINGS;
+const HOUSINGS = HOUSING.list.map((h) => h.id);
+function housingTitle(id) { return HOUSING.get(id).title; }
 function applyHousing() {
-  const h = settings.housing || "white";
-  $("ipod").classList.toggle("black", h === "black");
-  document.body.classList.toggle("screen", !WHEELONLY && (h === "screen" || document.body.classList.contains("dual")));
-  $("p-housing").textContent = "Housing: " + h[0].toUpperCase() + h.slice(1);
+  const h = HOUSING.get(settings.housing || "white");
+  const ipodEl = $("ipod");
+  const dark = h.id === "black" || h.dark;
+  ipodEl.classList.toggle("black", dark);
+  for (const [k, v] of [["--shell-a", h.a], ["--shell-b", h.b], ["--wheel", h.wheel], ["--wheel-edge", h.wheelEdge], ["--label", h.label]]) {
+    if (v && h.id !== "white" && h.id !== "black") ipodEl.style.setProperty(k, v); else ipodEl.style.removeProperty(k);
+  }
+  ipodEl.style.setProperty("--shell-edge", h.a && h.id !== "white" && h.id !== "black" ? "rgba(0,0,0,.28)" : "");
+  if (!h.a || h.id === "white" || h.id === "black") ipodEl.style.removeProperty("--shell-edge");
+  document.body.classList.toggle("screen", !WHEELONLY && (h.id === "screen" || document.body.classList.contains("dual")));
+  $("p-housing").textContent = "Housing: " + h.title;
   layout();
 }
-function cycleHousing() {
-  // With the wheel on its own screen the game is always screen-only, so the housing
-  // only colours the wheel there: white or black.
-  const dual = document.body.classList.contains("dual") || WHEELONLY;
-  const order = dual ? ["white", "black"] : HOUSINGS;
-  const i = order.indexOf(settings.housing);
-  settings.housing = order[(i + 1) % order.length];
-  if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify({ housing: settings.housing }) });
-  else localStorage.skin = settings.housing;
+function setHousing(id) {
+  settings.housing = id;
+  if (APP) fetch("/api/settings", { method: "POST", body: JSON.stringify({ housing: id }) });
+  else localStorage.skin = id;
   applyHousing();
-  toast("Housing: " + settings.housing[0].toUpperCase() + settings.housing.slice(1) + (dual ? " (the wheel screen)" : ""));
   syncScreens();
+}
+function cycleHousing() {
+  // The quick cycle: white, black, the screen alone, and the chosen nano colour if there is
+  // one (the full list is in Settings). With the wheel on its own screen the game is always
+  // screen-only, so the housing only colours the wheel there.
+  const dual = document.body.classList.contains("dual") || WHEELONLY;
+  const order = dual ? ["white", "black"] : ["white", "black", "screen"];
+  const nano = settings.housing && settings.housing.startsWith("nano") ? settings.housing : localStorage.lastNano;
+  if (nano && HOUSINGS.includes(nano)) order.push(nano);
+  const i = order.indexOf(settings.housing);
+  setHousing(order[(i + 1) % order.length]);
+  toast("Housing: " + housingTitle(settings.housing) + (dual ? " (the wheel screen)" : ""));
 }
 function layout() {
   const coarse = matchMedia("(pointer: coarse)").matches;
@@ -382,12 +400,41 @@ addEventListener("resize", layout);
 let pauseFocus = 0;
 // The buttons of whichever pause panel is showing (the menu or the save-state slots).
 const pauseButtons = () => [...document.querySelectorAll("#pause .box:not([hidden]) button")];
+// The pause menu stops the game itself (the server holds its thread), its music and its
+// sound effects; closing it carries on where it stopped.
+let pauseHeldMusic = false;
 function setPaused(on) {
   if (!APP || mode !== "game") return;
+  const was = paused();
   $("pause").classList.toggle("on", on);
   showSlots(null);
   if (on) { pauseFocus = 0; focusPause(); releaseAll(); timeCtl("rw", false); timeCtl("ff", false); }
+  if (on === was) return;
+  send({ pz: on ? 1 : 0 });
+  if (on) {
+    pauseHeldMusic = !music.paused;
+    music.pause();
+    for (const h of [...voices.keys()]) stopVoice(h);
+  } else {
+    if (actx && actx.state !== "running") actx.resume();
+    if (pauseHeldMusic) music.play().catch(() => {});
+    pauseHeldMusic = false;
+  }
 }
+// The device went to sleep or the app left the screen (Android calls this from onPause and
+// onResume; elsewhere the page's own visibility does): pause the game and silence it. On
+// waking the game stays paused, menu open, until the player resumes it.
+function suspendApp(asleep) {
+  if (asleep) {
+    if (mode === "game") setPaused(true);
+    music.pause();
+    if (actx && actx.state === "running") actx.suspend();
+  } else if (actx && actx.state === "suspended" && !(mode === "game" && paused())) {
+    actx.resume();
+  }
+}
+window.__fwSuspend = suspendApp;
+document.addEventListener("visibilitychange", () => { if (!WHEELONLY) suspendApp(document.hidden); });
 
 // ---------- save states ----------
 // A quick slot (0) and slots 1-8, per game and model, kept by the app.
@@ -679,7 +726,7 @@ function settingsScreen() {
       if (APP) rows.push({ label: "Interface", choices: { get: () => "ipod", set: (v) => {
         if (v === "library") { fetch("/api/settings", { method: "POST", body: JSON.stringify({ ui: "library" }) }).then(() => location.replace("/")); }
       }, list: [["ipod", "iPod"], ["library", "Library"]] } });
-      rows.push({ label: "Housing", choices: choice("housing", [["white", "White"], ["black", "Black"], ["screen", "Screen Only"]], "white", () => applyHousing()) });
+      rows.push({ label: "Housing", value: () => housingTitle(settings.housing || "white"), go: housingScreen });
       if (APP && dual) rows.push({ label: "Second Screen", choices: choice("dual", [["auto", "Wheel"], ["off", "Off"]], "auto", (v) => { localStorage["pref:dualoff"] = v === "off" ? "1" : "0"; if (v === "off") { NATIVE.hideWheel(); wheelUrl = null; document.body.classList.remove("dual", "screen"); applyHousing(); layout(); } else showNavWheel(); }) });
       rows.push({ label: "Clicker", ...onOff("clicker") });
       rows.push({ label: "Haptics", ...onOff("haptics") });
@@ -722,6 +769,25 @@ function settingsScreen() {
       }) });
       return rows;
     },
+  };
+}
+// Housing: the iPod's own three, then one entry per nano generation with its colours.
+function housingRow(id) {
+  const h = HOUSING.get(id);
+  return { label: h.name, value: () => ((settings.housing || "white") === id ? "✓" : ""), act: () => {
+    setHousing(id);
+    if (id.startsWith("nano")) localStorage.lastNano = id;
+    ipod.refresh();
+  } };
+}
+function housingScreen() {
+  return {
+    title: "Housing",
+    items: () => HOUSING.groups.flatMap(([group, ids]) => group === "iPod" ? ids.map(housingRow) : [{
+      label: group.replace("iPod nano (", "nano ").replace(" generation)", ""),
+      value: () => (ids.includes(settings.housing) ? HOUSING.get(settings.housing).name : ""),
+      go: () => ({ title: group.replace("iPod nano (", "nano ").replace(" generation)", ""), items: () => ids.map(housingRow) }),
+    }]),
   };
 }
 function aboutScreen() {

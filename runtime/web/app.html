@@ -66,6 +66,8 @@ header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; position
 #sheet h2 { margin: 0; }
 .lab { font-size: 13px; color: var(--mute); margin: 14px 0 6px; }
 .seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+select.field { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 10px;
+  min-height: 40px; padding: 0 10px; font: inherit; }
 .seg button { flex: 1; border: 0; background: none; border-radius: 8px; min-height: 40px; color: var(--mute); }
 .seg button.on { background: var(--ink); color: var(--bg); font-weight: 600; }
 .seg button:disabled { opacity: .35; cursor: default; }
@@ -144,7 +146,8 @@ body.android .desk { display: none; }
       <div class="row"><span class="grow">Interface</span>
         <div class="seg" id="uimode" style="width:200px"><button data-v="library">Library</button><button data-v="ipod">iPod</button></div></div>
       <div class="row"><span class="grow">Housing</span>
-        <div class="seg" id="housing" style="width:290px"><button data-v="white">White</button><button data-v="black">Black</button><button data-v="screen">Screen only</button></div></div>
+        <span id="housingswatch" style="width:22px;height:22px;border-radius:6px;margin-right:10px;box-shadow:0 0 0 1px rgba(255,255,255,.25) inset"></span>
+        <select id="housing" class="field" style="width:290px"></select></div>
       <div class="row" id="dualrow" hidden><span class="grow">Second screen shows the wheel</span>
         <div class="seg" id="dual" style="width:180px"><button data-v="auto">On</button><button data-v="off">Off</button></div></div>
       <div class="row"><label class="grow" for="haptics">Haptics on the wheel and buttons</label><input type="checkbox" class="toggle" id="haptics"></div>
@@ -199,6 +202,7 @@ body.android .desk { display: none; }
 <input type="file" id="files" multiple hidden>
 <div id="toast"></div>
 
+<script src="/housings.js"></script>
 <script>
 "use strict";
 {
@@ -405,7 +409,7 @@ async function drawSettings() {
     await api("/api/folders", { remove: b.dataset.rm }); settings = await api("/api/settings"); await loadGames(); drawSettings();
   });
   $("folderpick").hidden = !info.can_pick_folder;
-  segOn("housing", settings.housing);
+  $("housing").value = settings.housing || "white"; housingSwatch();
   $("dualrow").hidden = !(NATIVE && NATIVE.hasSecondDisplay());
   segOn("dual", settings.dual || "auto");
   localStorage["pref:dualoff"] = settings.dual === "off" ? "1" : "0";
@@ -439,7 +443,27 @@ $("keyadd").onclick = async () => {
 };
 $("keyfile").onclick = () => chooseFiles("keys");
 const segClick = (id, fn) => document.querySelectorAll(`#${id} button`).forEach((b) => b.onclick = () => { fn(b.dataset.v); });
-segClick("housing", (v) => { saveSettings({ housing: v }); segOn("housing", v); });
+$("housing").addEventListener("change", (e) => {
+  saveSettings({ housing: e.target.value });
+  if (e.target.value.startsWith("nano")) localStorage.lastNano = e.target.value;
+  housingSwatch();
+});
+// Every housing, grouped by iPod generation (housings.js), and a swatch of the chosen colour.
+for (const [group, ids] of FLIWHEEL_HOUSINGS.groups) {
+  const og = document.createElement("optgroup");
+  og.label = group;
+  for (const id of ids) {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = FLIWHEEL_HOUSINGS.get(id).title;
+    og.appendChild(o);
+  }
+  $("housing").appendChild(og);
+}
+function housingSwatch() {
+  const h = FLIWHEEL_HOUSINGS.get($("housing").value);
+  $("housingswatch").style.background = h.a ? `linear-gradient(160deg, ${h.a}, ${h.b})` : "#000";
+}
 segClick("dual", (v) => { saveSettings({ dual: v }); segOn("dual", v); localStorage["pref:dualoff"] = v === "off" ? "1" : "0"; });
 segClick("turnstep", (v) => { saveSettings({ turn_step: +v }); segOn("turnstep", v); });
 segClick("ffspeed", (v) => { saveSettings({ ff_speed: +v }); segOn("ffspeed", v); });

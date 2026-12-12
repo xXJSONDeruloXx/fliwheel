@@ -32,6 +32,7 @@ use crate::states;
 const APP_PAGE: &str = include_str!("../web/app.html");
 const PLAY_PAGE: &str = include_str!("../web/index.html");
 const IPOD_JS: &str = include_str!("../web/ipod.js");
+const HOUSINGS_JS: &str = include_str!("../web/housings.js");
 
 /// Opens a native folder picker; the desktop app supplies one.
 pub type FolderPicker = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -500,6 +501,13 @@ fn handle_input(shared: &Shared, msg: &str) {
     let Ok(v) = serde_json::from_str::<Value>(msg) else { return };
     let mut guard = shared.session.lock().unwrap();
     let Some(s) = guard.as_mut() else { return };
+    // The pause menu opened or closed, or the device slept or woke: 1 stops the game, 0 runs it.
+    if let Some(p) = v.get("pz").and_then(|x| x.as_u64()) {
+        match &s.fw {
+            Some(fw) => fw.paused.store(p != 0, Ordering::Relaxed),
+            None => s.ctl.lock().unwrap().paused = p != 0,
+        }
+    }
     if let Some(fw) = &s.fw {
         // RetailOS reads the wheel itself: buttons and detents, nothing else.
         if let (Some(k), Some(d)) = (v.get("k").and_then(|k| k.as_str()), v.get("d").and_then(|d| d.as_bool())) {
@@ -818,6 +826,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             }
             (true, "/app") => respond(req, 200, "text/html; charset=utf-8", page("app.html", APP_PAGE)),
             (true, "/ipod.js") => respond(req, 200, "text/javascript; charset=utf-8", page("ipod.js", IPOD_JS)),
+            (true, "/housings.js") => respond(req, 200, "text/javascript; charset=utf-8", page("housings.js", HOUSINGS_JS)),
             (true, "/play") | (true, "/phone") => {
                 respond(req, 200, "text/html; charset=utf-8", page("index.html", PLAY_PAGE))
             }

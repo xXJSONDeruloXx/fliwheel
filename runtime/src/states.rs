@@ -47,6 +47,8 @@ pub struct GameCtl {
     pub fast: Option<u32>,
     /// Keep rewind snapshots at all.
     pub rewind_enabled: bool,
+    /// The pause menu is open or the device is asleep: the game does not run.
+    pub paused: bool,
 }
 
 pub fn slot_dir(data_dir: &Path, id: &str, platform: u32) -> PathBuf {
@@ -219,9 +221,9 @@ pub fn service(
     dir: &Path,
     events: &dyn Fn(Value),
 ) -> bool {
-    let (cmds, rewinding, fast, enabled) = {
+    let (cmds, rewinding, fast, enabled, paused) = {
         let mut c = ctl.lock().unwrap();
-        (c.cmds.drain(..).collect::<Vec<_>>(), c.rewinding, c.fast, c.rewind_enabled)
+        (c.cmds.drain(..).collect::<Vec<_>>(), c.rewinding, c.fast, c.rewind_enabled, c.paused)
     };
     for cmd in cmds {
         let r = match cmd.op {
@@ -237,6 +239,10 @@ pub fn service(
             }
         };
         let _ = cmd.reply.send(r);
+    }
+    // Paused: save and load still answer above; the game itself stands still.
+    if paused {
+        return false;
     }
     if fast != *speed {
         *speed = fast;
