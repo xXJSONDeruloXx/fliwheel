@@ -97,6 +97,14 @@ pub fn run() {
             app.manage(running);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running fliwheel");
+        .build(tauri::generate_context!())
+        .expect("error while building fliwheel")
+        .run(|app, event| {
+            // Closing the app parks the iPod firmware if it is running, like quitting to the menu.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(running) = app.try_state::<Running>() {
+                    running.shared.stop_running();
+                }
+            }
+        });
 }

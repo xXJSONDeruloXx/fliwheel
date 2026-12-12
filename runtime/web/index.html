@@ -166,6 +166,9 @@
   body.wheelonly .lbl svg { width: min(8vh, 8vw); }
   body.dual #wheel, body.dual #pills { display: none !important; }
   body.wheelonly .pill { font-size: 2.8vh; padding: .5em 1.2em; }
+  /* Apple's firmware keeps its own state: no save states, rewind or wheel modes for it. */
+  body.firmware #p-save, body.firmware #p-load, body.firmware #p-wheel, body.firmware #p-restart,
+  body.firmware #mode, body.firmware #rwbtn, body.firmware #ffbtn { display: none !important; }
   body.wheelonly #pills { bottom: 3vh; left: 4vw; right: 4vw; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 11; background: rgba(20,22,26,.9);
     color: #eef1f4; padding: 9px 16px; border-radius: 999px; font-size: 14px; display: none; }
@@ -585,7 +588,7 @@ function gameRow(g) {
 function gameSide(it) {
   if (!it || !it.game) return { logo: "fliwheel" };
   const g = it.game;
-  return { url: `/art/${encodeURIComponent(g.id)}`, caption: g.title, small: `${playsText(g.plays)} · ${g.p.map((p) => MODEL[p]).join(" / ")}`,
+  return { url: `/art/${encodeURIComponent(g.id)}${g.art_v ? '?v=' + g.art_v : ''}`, caption: g.title, small: `${playsText(g.plays)} · ${g.p.map((p) => MODEL[p]).join(" / ")}`,
     hint: it.hint ? "" : "▶︎▶︎  Options" };
 }
 function gamesScreen(title, list) {
@@ -665,6 +668,11 @@ function settingsScreen() {
       if (APP) {
         rows.push({ label: "Rewind", ...onOff("rewind") });
         rows.push({ label: "Fast-Forward", choices: choice("ff_speed", [[2, "2×"], [4, "4×"], [8, "8×"], [0, "Max"]], 4) });
+        rows.push({ label: "iPod Firmware", value: () => (settings.firmware === false ? "Off" : "On"), act: async () => {
+          const on = settings.firmware === false;
+          await fetch("/api/settings", { method: "POST", body: JSON.stringify({ firmware: on }) });
+          settings.firmware = on; await reloadGames(); ipod.refresh();
+        } });
       }
       rows.push({ label: "Wheel Speed", choices: choice("turn_step", [[1, "Fine"], [2, "Normal"], [4, "Fast"]], 2) });
       if (APP) {
@@ -697,12 +705,12 @@ function settingsScreen() {
   };
 }
 function aboutScreen() {
-  const n5 = games.filter((g) => g.p.includes(1)).length, nn = games.filter((g) => g.p.includes(2)).length;
+  const n5 = realGames().filter((g) => g.p.includes(1)).length, nn = realGames().filter((g) => g.p.includes(2)).length;
   return {
     title: "About",
     items: () => [
       { label: "fliwheel", value: () => ipodInfo.version || "", info: true },
-      { label: "Games", value: () => String(games.length), info: true },
+      { label: "Games", value: () => String(realGames().length), info: true },
       { label: "5G", value: () => gamesText(n5), info: true },
       { label: "nano", value: () => gamesText(nn), info: true },
       ...(ipodInfo.lan_url ? [{ label: "Phones", value: () => ipodInfo.lan_url, info: true }] : []),
@@ -749,24 +757,30 @@ function foldersScreen() {
     ],
   };
 }
+// The games proper: the list also carries Apple's firmware, which has its own row.
+function realGames() { return games.filter((g) => !g.firmware); }
+function firmwareEntry() { return games.find((g) => g.firmware); }
 function mainScreen() {
-  const playable = () => games.filter((g) => g.locked.length < g.p.length);
-  const recent = () => games.filter((g) => g.last).sort((a, b) => b.last - a.last).slice(0, 12);
+  const playable = () => realGames().filter((g) => g.locked.length < g.p.length);
+  const recent = () => realGames().filter((g) => g.last).sort((a, b) => b.last - a.last).slice(0, 12);
   return {
     title: "fliwheel",
     items: () => {
-      const rows = [{ label: "Games", go: () => gamesScreen("Games", () => games) }];
+      const rows = [{ label: "Games", go: () => gamesScreen("Games", realGames) }];
       if (recent().length) rows.push({ label: "Recently Played", go: () => gamesScreen("Recently Played", recent) });
       rows.push({ label: "Shuffle Games", act: () => {
         const list = playable();
         if (list.length) { const g = list[Math.floor(Math.random() * list.length)]; plat[g.id] = g.p.find((p) => !g.locked.includes(p)) || plat[g.id]; playGame(g); }
       } });
+      const fw = firmwareEntry();
+      if (fw) rows.push({ label: "iPod Firmware", game: fw, act: () => playGame(fw), play: () => playGame(fw) });
       rows.push({ label: "Settings", go: settingsScreen });
       return rows;
     },
     side: (it) => {
       const last = recent()[0];
       if (it && it.label === "Recently Played" && last) return gameSide({ game: last, hint: true });
+      if (it && it.game) return { url: `/art/${encodeURIComponent(it.game.id)}${it.game.art_v ? '?v=' + it.game.art_v : ''}`, caption: "Apple's iPod software", small: "RetailOS 1.3 · 5.5G" };
       return { logo: it && it.label === "Settings" ? "Settings" : "fliwheel" };
     },
   };
@@ -863,7 +877,7 @@ function drawMenu() {
   let top = Math.min(Math.max(0, sel - Math.floor(visible / 2)), Math.max(0, games.length - visible));
   $("rows").style.transform = `translateY(${-top * rowH}px)`;
   const g = games[sel]; if (!g) return;
-  $("artimg").src = `/art/${encodeURIComponent(g.id)}`;
+  $("artimg").src = `/art/${encodeURIComponent(g.id)}${g.art_v ? '?v=' + g.art_v : ''}`;
   document.querySelectorAll(".chip").forEach((c) => {
     const p = +c.dataset.p;
     c.classList.toggle("on", plat[g.id] === p);
@@ -905,6 +919,7 @@ async function launch(restart) {
 }
 function enterGame(g) {
   current = g;
+  document.body.classList.toggle("firmware", !!g.firmware);
   if (ipod) ipod.visible(false);
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; rwbtn.style.display = ffbtn.style.display = "block"; showMode(); $("fps").textContent = ""; applyPrefs();
@@ -919,6 +934,7 @@ function enterGame(g) {
 }
 async function exitGame() {
   mode = "menu"; current = null;
+  document.body.classList.remove("firmware");
   $("pause").classList.remove("on"); $("fps").hidden = true;
   $("back").style.display = "none"; $("mode").style.display = "none"; timeCtl("rw", false); timeCtl("ff", false); rwbtn.style.display = ffbtn.style.display = "none";
   onAudio({ a: "stop" });

@@ -249,8 +249,18 @@ fn audio_url(shared: &Shared, path: &Path) -> String {
 fn stop_session(shared: &Shared) {
     // A start still in progress sees this and stops the game it was starting.
     shared.stops.fetch_add(1, Ordering::SeqCst);
-    if let Some(s) = shared.session.lock().unwrap().take() {
+    let taken = shared.session.lock().unwrap().take();
+    if let Some(s) = taken {
         s.stop.store(true, Ordering::SeqCst);
+        // Apple's firmware parks itself on the way out; wait, so the next start and the
+        // library's art see the parked iPod.
+        if let Some(fw) = &s.fw {
+            fw.quit.store(true, Ordering::SeqCst);
+            let t = Instant::now();
+            while !fw.done.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
         info!("stopped {}", s.title);
     }
     push_event(shared, json!({"a": "stop"}));
@@ -662,9 +672,17 @@ fn games_json(shared: &Shared) -> Value {
         .collect();
     let mut list = list;
     if shared.settings.lock().unwrap().firmware {
-        let ready = firmware::is_ready(&firmware::dir(&shared.opts.data_dir));
+        let dir = firmware::dir(&shared.opts.data_dir);
+        let ready = firmware::is_ready(&dir);
+        // The art is the screen it last showed; its time tells the page when to fetch it again.
+        let art_v = std::fs::metadata(dir.join("screen.png"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         list.push(json!({
-            "id": FIRMWARE_ID, "title": "iPod Firmware", "p": [1], "locked": [],
+            "id": FIRMWARE_ID, "title": "iPod Firmware", "p": [1], "locked": [], "art_v": art_v,
             "model": 1, "wheel": "press", "source": "firmware", "firmware": true,
             "status": {"1": "playable"},
             "note": if ready { "Apple's own iPod software (RetailOS 1.3) on an emulated 5.5G iPod." }
@@ -1018,6 +1036,10 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             }
             (true, p) if p.starts_with("/art/") => {
                 let id = percent_decode(&p[5..]);
+                if id == FIRMWARE_ID {
+                    respond(req, 200, "image/png", firmware::art(&firmware::dir(&shared.opts.data_dir)));
+                    return;
+                }
                 match shared.game(&id).and_then(|g| std::fs::read(g.dir.join("iTunesArtwork")).ok()) {
                     Some(bytes) => respond(req, 200, "image/jpeg", bytes),
                     None => respond(req, 404, "text/plain", b"no art".to_vec()),
@@ -1125,6 +1147,11 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
 }
 
 impl Shared {
+    /// Stop whatever is running (Apple's firmware parks itself); for an app that is closing.
+    pub fn stop_running(&self) {
+        stop_session(self);
+    }
+
     pub fn game_count(&self) -> usize {
         self.games.read().unwrap().len()
     }

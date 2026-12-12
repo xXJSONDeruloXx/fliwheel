@@ -162,6 +162,12 @@ body.android .desk { display: none; }
         <div class="seg" id="ffspeed" style="width:260px"><button data-v="2">2×</button><button data-v="4">4×</button><button data-v="8">8×</button><button data-v="0">Max</button></div></div>
     </div>
 
+    <div class="card">
+      <h2>iPod firmware</h2>
+      <p class="mute">Apple's own iPod software (RetailOS 1.3) on an emulated iPod 5.5G, with its menus, Extras and built-in games. The first start downloads the firmware from Apple (6.5 MB) and checks it. The iPod picks up where you left it each time.</p>
+      <div class="row"><label class="grow" for="firmware">Show iPod Firmware in the library</label><input type="checkbox" class="toggle" id="firmware"></div>
+    </div>
+
     <div class="card desk">
       <h2>Keyboard</h2>
       <p class="mute">Select Add key, then press the key. Backspace while listening clears that binding.</p>
@@ -237,7 +243,7 @@ function drawGames() {
   $("empty").hidden = games.length > 0;
   $("games").hidden = games.length === 0;
   $("games").innerHTML = list.map((g) => `<button class="g${g.id === sel ? " sel" : ""}${lockedAll(g) ? " lock" : ""}" data-id="${esc(g.id)}" title="Play ${esc(g.title)}">
-      <span class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}')"></span>
+      <span class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}${g.art_v ? '?v=' + g.art_v : ''}')"></span>
       <span class="more" data-more="1" role="button" aria-label="Options for ${esc(g.title)}">⋯</span>
       <span class="t">${esc(g.title)}</span>
       <span class="models">${g.p.map((p) => `<span class="m${g.model === p ? " on" : ""}${g.locked.includes(p) ? " k" : ""}" data-model="${p}" role="button" title="${g.locked.includes(p) ? "Needs a key" : "Play the " + MODEL[p] + " version"}">${MODEL[p]}</span>`).join("")}</span>
@@ -301,7 +307,7 @@ $("scrim").addEventListener("click", (e) => { if (e.target === $("scrim")) close
 function drawSheet() {
   const g = games.find((x) => x.id === sheetId); if (!g) return closeSheet();
   const locked = g.locked.includes(g.model);
-  $("sheet").innerHTML = `<div class="top"><div class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}')"></div>
+  $("sheet").innerHTML = `<div class="top"><div class="art" style="background-image:url('/art/${encodeURIComponent(g.id)}${g.art_v ? '?v=' + g.art_v : ''}')"></div>
       <div><h2>${esc(g.title)}</h2><div class="mute" style="font-size:13px">${esc(g.id)}</div></div></div>
     <div class="lab">Model</div>
     <div class="seg" id="smodel">${[1, 2].map((p) => `<button data-v="${p}" ${g.p.includes(p) ? "" : "disabled"} class="${g.model === p ? "on" : ""}">${MODEL[p]}${g.p.includes(p) ? (g.locked.includes(p) ? " · needs key" : "") : " · none"}</button>`).join("")}</div>
@@ -406,6 +412,7 @@ async function drawSettings() {
   segOn("ffspeed", settings.ff_speed ?? 4);
   segOn("uimode", settings.ui || "library");
   $("rewind").checked = settings.rewind !== false;
+  $("firmware").checked = settings.firmware !== false;
   $("haptics").checked = settings.haptics !== false;
   $("showbtns").checked = settings.show_buttons !== false;
   $("lefty").checked = localStorage.lefty === "1";
@@ -438,6 +445,7 @@ segClick("ffspeed", (v) => { saveSettings({ ff_speed: +v }); segOn("ffspeed", v)
 // The iPod interface: an iPod's menus, driven by the click wheel.
 segClick("uimode", async (v) => { await api("/api/settings", { ui: v }); if (v === "ipod") location.replace("/play?ui=ipod"); });
 $("rewind").onchange = (e) => saveSettings({ rewind: e.target.checked });
+$("firmware").onchange = async (e) => { await saveSettings({ firmware: e.target.checked }); await loadGames(); };
 $("haptics").onchange = (e) => { saveSettings({ haptics: e.target.checked }); if (e.target.checked && NATIVE) NATIVE.haptic("press"); };
 $("showbtns").onchange = (e) => saveSettings({ show_buttons: e.target.checked });
 $("lefty").onchange = (e) => { localStorage.lefty = e.target.checked ? "1" : "0"; };

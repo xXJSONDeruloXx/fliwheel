@@ -177,6 +177,34 @@ pub fn build(drive: &Path) -> Result<Booted, String> {
     Ok(Booted { machine: m, resumed })
 }
 
+/// Artwork for the library: the screen the iPod last showed, else its boot screen.
+pub fn art(dir: &Path) -> Vec<u8> {
+    if let Ok(b) = std::fs::read(dir.join("screen.png")) {
+        return b;
+    }
+    let px = ipod_machine::nor::Source::default().boot_screen(FB_W, FB_H);
+    let rgb: Vec<u8> = px
+        .iter()
+        .flat_map(|&p| {
+            let (r, g, b) = ((p >> 11) & 0x1f, (p >> 5) & 0x3f, p & 0x1f);
+            [((r << 3) | (r >> 2)) as u8, ((g << 2) | (g >> 4)) as u8, ((b << 3) | (b >> 2)) as u8]
+        })
+        .collect();
+    ipod_machine::png::encode(&rgb, FB_W, FB_H)
+}
+
+fn save_screen(m: &Machine, drive: &Path) {
+    let Some(b) = m.mem.bcm.as_ref() else { return };
+    let mut rgba = vec![0u8; FB_W * FB_H * 4];
+    if read_framebuffer(b, FB_FRONT, &mut rgba) == 0 {
+        return;
+    }
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    if let Some(dir) = drive.parent() {
+        let _ = std::fs::write(dir.join("screen.png"), ipod_machine::png::encode(&rgb, FB_W, FB_H));
+    }
+}
+
 /// Restore a parked machine (see [`park`] for the layout).
 fn unpark(m: &mut Machine, b: &[u8]) -> bool {
     let Some(tail) = b.len().checked_sub(8) else { return false };
@@ -331,6 +359,8 @@ pub struct Link {
     frame: Mutex<Frame>,
     pub quit: AtomicBool,
     pub paused: AtomicBool,
+    /// Set once the machine has stopped and parked.
+    pub done: AtomicBool,
     /// Simulated microseconds per wall second over the last second, times 100 (100 = real time).
     pub speed: AtomicU64,
     pub error: Mutex<Option<String>>,
@@ -350,6 +380,7 @@ impl Link {
             frame: Mutex::new(Frame { rgba: vec![0; FB_W * FB_H * 4], seq: 0, backlight: 32 }),
             quit: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            done: AtomicBool::new(false),
             speed: AtomicU64::new(0),
             error: Mutex::new(None),
             touch: Mutex::new(Finger::default()),
@@ -479,6 +510,7 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
     let mut win = (Instant::now(), m.steps(), m.mem.usec);
     let mut retuned = false;
     let mut slow_windows = 0;
+    let mut slow_steps: Vec<usize> = Vec::new();
     while !link.quit.load(Ordering::Relaxed) {
         if link.paused.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(30));
@@ -513,23 +545,28 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
                 f.backlight = m.mem.backlight.level;
             }
         }
-        // Speed window, and one retune if the host cannot hold the part's own clock.
+        // Speed window, and one retune if the host cannot hold the part's own clock. A busy
+        // stretch (the boot, a big redraw) runs slow for a few seconds on any host and catches
+        // up after; only slowness that lasts means the host is too slow for 75 MHz.
         let el = win.0.elapsed().as_secs_f64();
         if el >= 1.0 {
             let sim = m.mem.usec.wrapping_sub(win.2) as f64;
             let pct = (sim / 1e6 / el * 100.0) as u64;
             link.speed.store(pct, Ordering::Relaxed);
-            if !retuned && pct < 90 {
+            if pct < 85 {
                 slow_windows += 1;
-                if slow_windows >= 2 {
-                    if let Some(c) = ipod_machine::pace::sustainable(m.steps() - win.1, el) {
-                        let c = c.clamp(1, ipod_machine::CLOCK);
-                        log::info!("firmware: host sustains {c} steps/us; retuning from {}", m.instr_per_usec);
-                        m.set_clock(c);
-                        gap = ipod_machine::pace::wheel_click_gap(c);
-                        retuned = true;
-                    }
-                }
+                slow_steps.push(ipod_machine::pace::sustainable(m.steps() - win.1, el).unwrap_or(1));
+            } else {
+                slow_windows = 0;
+                slow_steps.clear();
+            }
+            if !retuned && slow_windows >= 8 {
+                slow_steps.sort_unstable();
+                let c = slow_steps[slow_steps.len() / 2].clamp(1, ipod_machine::CLOCK);
+                log::info!("firmware: host sustains {c} steps/us; retuning from {}", m.instr_per_usec);
+                m.set_clock(c);
+                gap = ipod_machine::pace::wheel_click_gap(c);
+                retuned = true;
             }
             win = (Instant::now(), m.steps(), m.mem.usec);
         }
@@ -545,5 +582,7 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
     }
     if !failed {
         park(&m, drive);
+        save_screen(&m, drive);
     }
+    link.done.store(true, Ordering::SeqCst);
 }
