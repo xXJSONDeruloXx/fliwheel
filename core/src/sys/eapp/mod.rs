@@ -1488,6 +1488,11 @@ impl Eapp {
     /// once it has saved and torn down. Seen in EA (Tetris, Sudoku, Spore), PopCap
     /// (Peggle, Bejeweled), Mini Golf, Texas Hold'em, Chess and Sonic, 5G and nano.
     /// The emulator stops calling the game at 6, as the iPod does.
+    /// The emulator has stopped (a fault, or the game quit): running it does nothing.
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
     /// Frames the game has finished since it started.
     pub fn frame_count(&self) -> u64 {
         self.frame_counter
@@ -1518,12 +1523,13 @@ impl Eapp {
     pub fn run_cycles(&mut self, cycles: usize) -> FatalMemResult<()> {
         let mut left = cycles as u64;
         while left > 0 && !self.halted {
+            // A native pixel loop can stand for more instructions than were left.
             match self.run_plain(left)? {
                 0 => {
                     self.step()?;
                     left -= 1;
                 }
-                n => left -= n,
+                n => left = left.saturating_sub(n),
             }
         }
         Ok(())

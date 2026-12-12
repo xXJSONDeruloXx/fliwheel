@@ -269,10 +269,12 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
                     push_event(&shared_game, json!({"a": "exit"}));
                     break;
                 }
-                // A halted game returns at once; don't spin.
-                if t.elapsed() < Duration::from_micros(200) {
+                // A halted game returns at once; don't spin. (Not "the batch was quick":
+                // a native pixel loop can finish a whole batch in microseconds.)
+                if system.is_halted() {
                     thread::sleep(Duration::from_millis(5));
                 }
+                let _ = t;
             }
         })
         .map_err(|e| e.to_string())?;
