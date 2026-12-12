@@ -782,17 +782,17 @@ pub struct Eapp {
     /// Total CPU steps executed (for throttling DMA present checks)
     step_counter: u64,
     hang_watch: (u64, u64),
-    hang_limit: u64,
+    hang_limit: Kept<u64>,
     /// Virtual-clock busy-wait detection: (frame, polls this frame, step of the last poll).
     clock_spin: (u64, u32, u64),
     /// Per-instruction diagnostics, read from the environment once:
     /// (FLIWHEEL_PC_HIST, EAPP_STRING_TRACE).
-    pc_hooks: (bool, bool),
+    pc_hooks: Kept<(bool, bool)>,
     /// Per-instruction hooks that belong to one title: (Tetris 66666,
     /// Vortex 12345), decided once instead of comparing titles every step.
     title_hooks: (bool, bool),
     /// An environment switch turned on one of `step`'s RE hooks.
-    step_hooks_env: bool,
+    step_hooks_env: Kept<bool>,
     pending_guest_calls: VecDeque<PendingGuestCall>,
     /// Number of callbacks that were already due when the current callback
     /// batch began. Callbacks queued while servicing one of those callbacks
@@ -807,9 +807,9 @@ pub struct Eapp {
     string_trace_hits: HashMap<u32, u32>,
     /// Bounded guest-PC probes used for title-specific runtime reverse
     /// engineering. Empty unless FLIWHEEL_EAPP_PC_TRACE is set.
-    guest_pc_trace_pcs: HashSet<u32>,
+    guest_pc_trace_pcs: Kept<HashSet<u32>>,
     guest_pc_trace_hits: HashMap<u32, u32>,
-    guest_pc_trace_limit: u32,
+    guest_pc_trace_limit: Kept<u32>,
     /// Per-(module, ordinal) call counters, to find render-critical imports.
     import_call_counts: HashMap<(String, u32), u64>,
     /// Per-frame import counters used by the optional startup-progress trace.
@@ -1264,11 +1264,11 @@ impl Eapp {
                 watch_frame: 0,
             },
             title_hooks: (image.metadata.title == "66666", image.metadata.title == "12345"),
-            step_hooks_env: fliwheel_var_os("EAPP_ASYNC3_COMPLETE").is_some()
+            step_hooks_env: Kept(fliwheel_var_os("EAPP_ASYNC3_COMPLETE").is_some()
                 || fliwheel_var_os("EAPP_HOST_EVENT_FLAGS").is_some()
                 || fliwheel_var_os("EAPP_AUDIO_SLOT_BIT").is_some()
                 || env_os("EAPP_TEXAS_TRACE").is_some()
-                || texgen_verbose_enabled(),
+                || texgen_verbose_enabled()),
             metadata: Kept(image.metadata),
             header: Kept(image.header),
             imports: Kept(imports),
@@ -1308,17 +1308,17 @@ impl Eapp {
             input_script_wheel_frame: None,
             step_counter: 0,
             hang_watch: (0, 0),
-            hang_limit: fliwheel_var_os("EAPP_HANG_STEPS").and_then(|v| v.to_string_lossy().parse().ok()).unwrap_or(200_000_000),
+            hang_limit: Kept(fliwheel_var_os("EAPP_HANG_STEPS").and_then(|v| v.to_string_lossy().parse().ok()).unwrap_or(200_000_000)),
             clock_spin: (u64::MAX, 0, 0),
-            pc_hooks: (std::env::var_os("FLIWHEEL_PC_HIST").is_some(), string_trace_enabled()),
+            pc_hooks: Kept((std::env::var_os("FLIWHEEL_PC_HIST").is_some(), string_trace_enabled())),
             pending_guest_calls: VecDeque::new(),
             guest_callback_batch_remaining: 0,
             staged_files: HashMap::new(),
             dumped_requests: HashSet::new(),
             string_trace_hits: HashMap::new(),
-            guest_pc_trace_pcs: Self::parse_pc_trace_env(),
+            guest_pc_trace_pcs: Kept(Self::parse_pc_trace_env()),
             guest_pc_trace_hits: HashMap::new(),
-            guest_pc_trace_limit: Self::parse_pc_trace_limit_env(),
+            guest_pc_trace_limit: Kept(Self::parse_pc_trace_limit_env()),
             import_call_counts: HashMap::new(),
             frame_import_counts: HashMap::new(),
             startup_progress: Kept(StartupProgressTrace::from_env()),
@@ -2219,7 +2219,7 @@ impl Eapp {
         // A frame that never ends: say where the guest is spinning, once.
         if self.frame_counter != self.hang_watch.0 {
             self.hang_watch = (self.frame_counter, self.step_counter);
-        } else if self.step_counter - self.hang_watch.1 == self.hang_limit {
+        } else if self.step_counter - self.hang_watch.1 == *self.hang_limit {
             self.report_hang();
         }
         if self.bus.hw_dma_dirty
@@ -2246,7 +2246,7 @@ impl Eapp {
                 target: "EAPP",
                 "frame {} has run {} instructions without ending; recent pc trace: {} regs={}",
                 self.frame_counter,
-                self.hang_limit,
+                *self.hang_limit,
                 self.format_recent_pcs(),
                 regs.join(" ")
             );
@@ -2379,7 +2379,7 @@ impl Eapp {
         {
             return Ok(0);
         }
-        let hang_step = self.hang_watch.1.saturating_add(self.hang_limit);
+        let hang_step = self.hang_watch.1.saturating_add(*self.hang_limit);
         let to_hang = hang_step.saturating_sub(self.step_counter + 1);
         let to_poll = 10_000 - self.step_counter % 10_000 - 1;
         let limit = budget.min(to_hang).min(to_poll);
@@ -2670,7 +2670,7 @@ impl Eapp {
             );
         }
 
-        if self.pc_hooks.0 {
+        if self.pc_hooks.0.0 {
             self.count_guest_pc(pc);
         }
         self.control_trace_pc(pc);
@@ -13232,7 +13232,7 @@ impl Eapp {
             *count = count.wrapping_add(1);
             *count
         };
-        if hit > self.guest_pc_trace_limit {
+        if hit > *self.guest_pc_trace_limit {
             return;
         }
 
@@ -13556,10 +13556,10 @@ impl Eapp {
     /// Whether any of the per-PC hooks in `step` can act on this run.
     #[inline]
     fn step_hooks_live(&self) -> bool {
-        self.step_hooks_env
+        *self.step_hooks_env
             || self.title_hooks.0
             || self.title_hooks.1
-            || self.pc_hooks.0
+            || self.pc_hooks.0.0
             || self.pc_hooks.1
             || self.live_gl.is_some()
             || !self.guest_pc_trace_pcs.is_empty()
