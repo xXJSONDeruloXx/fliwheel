@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 
 use crate::config::{self, GameSettings, Settings};
 use crate::db;
+use crate::firmware;
 use crate::library::{self, Game};
 use crate::states;
 
@@ -70,6 +71,84 @@ struct Session {
     ctl: Arc<Mutex<states::GameCtl>>,
     /// Where this game's save-state slots live.
     slots: PathBuf,
+    /// Firmware mode: Apple's RetailOS on the emulated iPod, in place of a game.
+    fw: Option<Arc<firmware::Link>>,
+}
+
+/// The library entry that boots Apple's own firmware rather than a game.
+pub const FIRMWARE_ID: &str = "ipod-firmware";
+
+fn start_firmware(shared: &Arc<Shared>) -> Result<String, String> {
+    let _starting = shared.starting.lock().unwrap();
+    stop_session(shared);
+    let stops_at_start = shared.stops.load(Ordering::SeqCst);
+    let dir = firmware::dir(&shared.opts.data_dir);
+    let drive = firmware::prepare(&dir, firmware::download)?;
+    let booted = firmware::build(&drive)?;
+    if shared.stops.load(Ordering::SeqCst) != stops_at_start {
+        return Err("cancelled".into());
+    }
+    let link = firmware::Link::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    let run_link = link.clone();
+    thread::Builder::new()
+        .name("ipod-firmware".into())
+        .stack_size(16 << 20)
+        .spawn(move || firmware::run(booted, &drive, run_link))
+        .map_err(|e| e.to_string())?;
+    let title = "iPod".to_string();
+    *shared.session.lock().unwrap() = Some(Session {
+        id: FIRMWARE_ID.into(),
+        platform: 1,
+        title: title.clone(),
+        stop: stop.clone(),
+        keys: HashMap::new(),
+        wheel: None,
+        touch: Default::default(),
+        ctl: Default::default(),
+        slots: PathBuf::new(),
+        fw: Some(link.clone()),
+    });
+    // Frame pump: RGB565 frames for the page, and the speed once a second for its readout.
+    let shared2 = shared.clone();
+    thread::spawn(move || {
+        let mut seen = 0;
+        let mut speed_at = Instant::now();
+        let mut reported = false;
+        while !stop.load(Ordering::SeqCst) {
+            if let Some(e) = link.error.lock().unwrap().clone() {
+                if !reported {
+                    error!("firmware: {e}");
+                    reported = true;
+                }
+            }
+            if let Some((seq, rgba)) = link.frame_since(seen) {
+                seen = seq;
+                let mut px = Vec::with_capacity(320 * 240 * 2);
+                for p in rgba.chunks_exact(4) {
+                    let (r, g, b) = (u32::from(p[0]), u32::from(p[1]), u32::from(p[2]));
+                    let v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+                    px.extend_from_slice(&(v as u16).to_le_bytes());
+                }
+                let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+                let _ = z.write_all(&px);
+                if let Ok(bytes) = z.finish() {
+                    let mut f = shared2.frame.lock().unwrap();
+                    f.0 += 1;
+                    f.1 = Arc::new(bytes);
+                }
+            }
+            if speed_at.elapsed() >= Duration::from_secs(1) {
+                speed_at = Instant::now();
+                let pct = link.speed.load(Ordering::Relaxed);
+                push_event(&shared2, json!({"a": "fps", "v": (pct as f64 * 0.3).round()}));
+            }
+            thread::sleep(Duration::from_millis(16));
+        }
+        link.quit.store(true, Ordering::SeqCst);
+    });
+    info!("started Apple's iPod firmware");
+    Ok(title)
 }
 
 pub struct Shared {
@@ -178,6 +257,9 @@ fn stop_session(shared: &Shared) {
 }
 
 fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String, String> {
+    if id == FIRMWARE_ID {
+        return start_firmware(shared);
+    }
     let game = shared.game(id).ok_or_else(|| format!("no game {}", id))?;
     let platform = if game.platforms.contains(&platform) { platform } else { game.platforms[0] };
     if game.locked.contains(&platform) {
@@ -308,6 +390,7 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
         touch,
         ctl,
         slots,
+        fw: None,
     });
 
     // Frame and audio pump.
@@ -402,6 +485,20 @@ fn handle_input(shared: &Shared, msg: &str) {
     let Ok(v) = serde_json::from_str::<Value>(msg) else { return };
     let mut guard = shared.session.lock().unwrap();
     let Some(s) = guard.as_mut() else { return };
+    if let Some(fw) = &s.fw {
+        // RetailOS reads the wheel itself: buttons and detents, nothing else.
+        if let (Some(k), Some(d)) = (v.get("k").and_then(|k| k.as_str()), v.get("d").and_then(|d| d.as_bool())) {
+            fw.button(k, d);
+        }
+        if let Some(w) = v.get("w").and_then(|w| w.as_f64()) {
+            fw.turn(w);
+        }
+        if v.get("rw").is_some() || v.get("ff").is_some() {
+            drop(guard);
+            push_event(shared, json!({"a": "time", "rw": false, "ff": null}));
+        }
+        return;
+    }
     if let (Some(k), Some(d)) = (v.get("k").and_then(|k| k.as_str()), v.get("d").and_then(|d| d.as_bool())) {
         if let Some(cb) = key_for(k).and_then(|k| s.keys.get_mut(&k)) {
             cb(d);
@@ -445,6 +542,9 @@ fn state_op(shared: &Shared, op: states::StateOp) -> Result<String, String> {
     {
         let s = shared.session.lock().unwrap();
         let s = s.as_ref().ok_or("no game is running")?;
+        if s.fw.is_some() {
+            return Err("Save states are for games; the iPod firmware keeps its own state on its drive.".into());
+        }
         s.ctl.lock().unwrap().cmds.push_back(states::StateCmd { op, reply: tx });
     }
     rx.recv_timeout(Duration::from_secs(20)).map_err(|_| "the game did not answer".to_string())?
@@ -560,6 +660,19 @@ fn games_json(shared: &Shared) -> Value {
             })
         })
         .collect();
+    let mut list = list;
+    if shared.settings.lock().unwrap().firmware {
+        let ready = firmware::is_ready(&firmware::dir(&shared.opts.data_dir));
+        list.push(json!({
+            "id": FIRMWARE_ID, "title": "iPod Firmware", "p": [1], "locked": [],
+            "model": 1, "wheel": "press", "source": "firmware", "firmware": true,
+            "status": {"1": "playable"},
+            "note": if ready { "Apple's own iPod software (RetailOS 1.3) on an emulated 5.5G iPod." }
+                    else { "Apple's own iPod software (RetailOS 1.3) on an emulated 5.5G iPod. The first start downloads it from Apple (6.5 MB)." },
+            "plays": plays.get(FIRMWARE_ID).copied().unwrap_or(0),
+            "last": last.get(FIRMWARE_ID).copied().unwrap_or(0),
+        }));
+    }
     json!({"games": list, "ws": shared.ws_port})
 }
 

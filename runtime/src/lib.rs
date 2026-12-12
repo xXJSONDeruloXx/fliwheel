@@ -12,6 +12,7 @@ extern crate log;
 
 pub mod config;
 pub mod db;
+pub mod firmware;
 pub mod ipg;
 pub mod library;
 pub mod server;

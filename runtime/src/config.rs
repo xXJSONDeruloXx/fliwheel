@@ -42,6 +42,8 @@ pub struct Settings {
     pub ui: String,
     /// The iPod interface's click as the wheel turns.
     pub clicker: bool,
+    /// Offer Apple's own iPod firmware (RetailOS on an emulated 5.5G) beside the games.
+    pub firmware: bool,
     /// Times each game was started, and when last (Unix seconds), by game id.
     pub plays: HashMap<String, u32>,
     pub last_played: HashMap<String, u64>,
@@ -67,6 +69,7 @@ impl Default for Settings {
             ff_speed: 4,
             ui: "library".into(),
             clicker: true,
+            firmware: true,
             plays: HashMap::new(),
             last_played: HashMap::new(),
             keys: default_keys(),

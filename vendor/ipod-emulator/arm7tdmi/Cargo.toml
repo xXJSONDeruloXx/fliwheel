@@ -1,0 +1,10 @@
+[package]
+name = "arm7tdmi"
+version = "0.5.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "ARMv4T interpreter core, vendored from siggifly/ipod-emulator"
+
+[lib]
+name = "arm7tdmi"
+path = "src/lib.rs"
