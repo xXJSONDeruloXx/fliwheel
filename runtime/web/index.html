@@ -1214,8 +1214,14 @@ wheel.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     return;
   }
-  finger = { id: e.pointerId, last: ang, total: 0, acc: 0, zone: zoneOf(ang), held: false, rotating: false,
-    timer: setTimeout(() => { if (finger && !finger.rotating) { finger.held = true; pressButton(finger.zone, true); } }, 140) };
+  // A finger resting on MENU, ⏮, ⏭ or ▶❙❙ holds that button (games read long presses), but
+  // turning from there is a turn, as on the real wheel: the hold is let go and the wheel spins.
+  // The menus act on a lift, so a finger that came to turn never presses anything there.
+  finger = { id: e.pointerId, last: ang, total: 0, acc: 0, since: 0, zone: zoneOf(ang), held: false, rotating: false,
+    timer: mode === "game"
+      ? setTimeout(() => { if (finger && !finger.rotating) { finger.held = true; pressButton(finger.zone, true); } }, 140)
+      : null };
+  if (mode !== "game") wheel.classList.add("pressed-" + CLASS[finger.zone]);
   e.preventDefault();
 });
 wheel.addEventListener("pointermove", (e) => {
@@ -1234,7 +1240,17 @@ wheel.addEventListener("pointermove", (e) => {
     return;
   }
   finger.total += Math.abs(d);
-  if (!finger.rotating && finger.total > 9 && !finger.held) { finger.rotating = true; clearTimeout(finger.timer); }
+  if (finger.held) {
+    // Holding a button and then turning one way: let the button go and turn instead.
+    finger.since += d;
+    if (Math.abs(finger.since) <= 20) return;
+    pressButton(finger.zone, false);
+    finger.held = false; finger.rotating = true;
+    d = finger.since;
+  } else if (!finger.rotating && finger.total > 9) {
+    finger.rotating = true; clearTimeout(finger.timer);
+    if (mode !== "game") wheel.classList.remove("pressed-" + CLASS[finger.zone]);
+  }
   if (!finger.rotating) return;
   if (mode === "game") {
     // One wheel unit is 7.5 degrees; clockwise scrolls forward.
@@ -1252,6 +1268,7 @@ function endFinger(e) {
   const f = finger; finger = null;
   if (f.touch) { send({ tu: 1 }); return; }
   if (f.held) { pressButton(f.zone, false); return; }
+  if (mode !== "game") wheel.classList.remove("pressed-" + CLASS[f.zone]);
   if (!f.rotating) { pressButton(f.zone, true); setTimeout(() => pressButton(f.zone, false), 90); }
 }
 wheel.addEventListener("pointerup", endFinger);
