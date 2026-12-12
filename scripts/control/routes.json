@@ -20,5 +20,18 @@
   "77770": {"confirm": ["wheel 1 600", "wait 10"], "rounds": 13},
   "77777": {"confirm": ["wheel 1 60"], "rounds": 13},
   "88888": {"confirm": ["wheel 1 60"], "rounds": 13},
-  "88908": {"confirm": ["wheel 1 600", "wait 10"], "rounds": 16}
+  "88908": {"confirm": ["wheel 1 600", "wait 10"], "rounds": 16},
+  "12104": {"p1": {"confirm": ["wheel -3 6", "wait 20", "press action 3", "wait 40"]}},
+  "18000": {"p1": {"confirm": ["wheel -3 4", "wait 20", "press action 3", "wait 40"]}},
+  "22018": {"p1": {"confirm": ["wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "press action 3", "wait 40"]}},
+  "22000": {"confirm": [], "p1": {"confirm": ["press action 3", "wait 40", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "press action 3", "wait 40"]}},
+  "1C300": {"steps": ["wait 450", "snap", "wheel -3 8", "wait 20",
+    "press action 3", "wait 40", "press action 3", "wait 50", "snap",
+    "press action 3", "wait 40", "press action 3", "wait 50", "snap",
+    "press action 3", "wait 40", "press action 3", "wait 50", "snap",
+    "press action 3", "wait 60", "press action 3", "wait 60",
+    "wheel 2 3", "wait 25", "wheel 2 3", "wait 25", "wheel 2 3", "wait 25", "snap",
+    "press action 3", "wait 60", "snap", "press action 3", "wait 200", "snap",
+    "wait 300", "snap", "press action 3", "wait 30", "snap"]},
+  "15036": {"confirm": ["wheel -3 12", "wait 20", "press action 3", "wait 60"], "rounds": 12}
 }

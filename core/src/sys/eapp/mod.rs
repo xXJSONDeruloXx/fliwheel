@@ -11132,13 +11132,16 @@ impl Eapp {
             static CACHE: std::cell::Cell<(u64, [u32; 6])> = std::cell::Cell::new((u64::MAX, [0; 6]));
         }
         // Under the frame-locked clock the date and time are frame-locked too
-        // (from FLIWHEEL_FIXED_TIME, Unix seconds, default 2009-06-01 12:00
-        // UTC), so scripted runs of real-time games repeat exactly.
+        // (from FLIWHEEL_FIXED_TIME, Unix seconds, default 2009-06-01 12:34:56
+        // UTC), so scripted runs of real-time games repeat exactly. Not on the
+        // hour: Tamagotchi seeds its random generator with sec + min * 60, and
+        // a seed of 0 leaves it returning 0 forever (its "random in a range"
+        // helper then never finishes).
         if self.virtual_clock() {
             let start: i64 = fliwheel_var("FIXED_TIME")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(1_243_857_600);
+                .unwrap_or(1_243_859_696);
             let t = chrono::DateTime::from_timestamp(start + (self.frame_counter / 30) as i64, 0)
                 .unwrap_or_default();
             let fields = [

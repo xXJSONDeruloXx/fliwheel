@@ -25,6 +25,22 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EAPP = os.environ.get('FLIWHEEL_EAPP', os.path.join(ROOT, 'target', 'release', 'eapp.exe' if os.name == 'nt' else 'eapp'))
 ROUTES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes.json')))
+try:
+    import tomllib
+    DB = tomllib.load(open(os.path.join(ROOT, 'runtime', 'games.toml'), 'rb'))
+except ImportError:
+    DB = {}
+DB = {k.upper(): v for k, v in DB.items()}
+# What runtime/src/db.rs env_for sets for a title whose `gl` is "live".
+LIVE_ENV = {'FLIWHEEL_EXPERIMENTAL_GL_HLE': '1', 'FLIWHEEL_GL_GATE_B': '1',
+            'FLIWHEEL_GL_LIVE_CONTINUOUS': '1', 'FLIWHEEL_GL_PRESENT_VFLIP': '1'}
+PLATFORM = None
+
+
+def models(gid):
+    """The models games.toml lists for a title: 1 = 5G, 2 = nano."""
+    st = DB.get(gid, {}).get('status', {})
+    return [p for p, k in ((1, 'g5'), (2, 'nano')) if k in st]
 
 
 def generic_route(route=None):
@@ -65,8 +81,16 @@ def run(job):
     saves = os.path.join(out, '_saves', gid)
     shutil.rmtree(saves, ignore_errors=True)
     route = ROUTES.get(gid, {})
+    # `p1` / `p2` hold what differs on the 5G or the nano version.
+    if PLATFORM and ('p%d' % PLATFORM) in route:
+        route = {**route, **route['p%d' % PLATFORM]}
     steps = route.get('steps') or generic_route(route)
-    env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'), **route.get('env', {}))
+    env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'))
+    if DB.get(gid, {}).get('gl') == 'live':
+        env.update(LIVE_ENV)
+    if PLATFORM:
+        env['FLIWHEEL_PLATFORM'] = str(PLATFORM)
+    env.update(route.get('env', {}))
     log = open(os.path.join(d, 'eapp.log'), 'w', errors='replace')
     proc = subprocess.Popen([EAPP, path, '--headless', '--control', '127.0.0.1:%d' % port],
                             stdout=log, stderr=subprocess.STDOUT, env=env)
@@ -118,7 +142,7 @@ def run(job):
         for i, im in enumerate(ims):
             sheet.paste(im, ((i % 4) * w, (i // 4) * h))
         sheet.save(os.path.join(d, 'sheet.png'))
-    res = {'id': gid, 'name': name, 'alive': ok and not fault and not hung, 'frames': frame, 'shots': len(shots),
+    res = {'id': gid, 'platform': PLATFORM, 'name': name, 'alive': ok and not fault and not hung, 'frames': frame, 'shots': len(shots),
            'fault': fault.group(0) if fault else ('hang: no frame for 90 s' if hung else None), 'route': 'title' if route.keys() - {'env'} else 'generic'}
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
     print(json.dumps(res), flush=True)
@@ -133,8 +157,11 @@ def main():
             only = {x.upper() for x in a[1].split(',')}
         elif a[0] == '--jobs':
             jobs = int(a[1])
+        elif a[0] == '--platform':
+            global PLATFORM
+            PLATFORM = int(a[1])
         a = a[2:]
-    todo = [b for b in bundles(lib) if not only or b[0] in only]
+    todo = [b for b in bundles(lib) if (not only or b[0] in only) and (not PLATFORM or PLATFORM in models(b[0]))]
     os.makedirs(out, exist_ok=True)
     with ThreadPoolExecutor(jobs) as ex:
         res = list(ex.map(run, [(i, b, out) for i, b in enumerate(todo)]))
