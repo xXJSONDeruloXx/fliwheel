@@ -29,6 +29,13 @@ ships no games and no keys: you bring the copies you own.
   keyboard (Enter select, Backspace menu, arrows, Q/E turn, Esc pause menu) or a
   controller (A select, B menu, D-pad, shoulders or the right stick turn the
   wheel, Start pauses). Housings: white, black, or the screen alone.
+- **iPod interface:** Settings → Interface → iPod swaps the library for an
+  iPod's own menus, after the iPod nano's firmware, all driven by the click
+  wheel (or the keyboard or a controller): Games with artwork and play counts
+  (the centre plays, ⏭ opens a game's options, model, wheel and save states),
+  Recently Played, Shuffle Games, and every setting, down to Reset Settings.
+  On dual-screen handhelds the wheel sits on the second screen; the phone page
+  uses it too.
 - **Save states, rewind, fast-forward:** save and load from the pause menu, in
   a quick slot and eight more, each with a picture of the moment (F5 and F9
   for the quick slot). A state is the whole moment, the game's own save files
