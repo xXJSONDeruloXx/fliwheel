@@ -8655,20 +8655,25 @@ impl Eapp {
                 }
                 Some(0)
             }
-            43 => {
+            // Audio:43 plays queued entry r0. Audio:44 does the same from r2
+            // milliseconds in (r1 = 1 to start, -1 to resume): Mystery Mansion
+            // Pinball's 5G build plays its Gameloft jingle with it and then
+            // waits for Audio:60's position to reach the jingle's length.
+            43 | 44 => {
                 let idx = args[0] as usize;
+                let start_ms = if ordinal == 44 { (args[2] as i32).max(0) as u64 } else { 0 };
                 if idx < self.now_playing.len() {
                     let path = self.now_playing_path(idx);
-                    info!(target: "EAPP_AUDIO", "audio play {} = {:?}", idx, path);
+                    info!(target: "EAPP_AUDIO", "audio play {} from {} ms = {:?}", idx, start_ms, path);
                     self.now_playing_index = Some(idx);
                     self.player_state = 1;
-                    self.player_started_frame = self.frame_counter;
+                    self.player_started_frame = self.frame_counter.saturating_sub(start_ms * 30 / 1000);
                     self.player_paused_at = None;
                     // The song ends when its audio does; a repeat mode keeps
                     // the entry looping forever. Frames run at 30 per second.
                     self.player_end_frame = if self.player_repeat == 0 {
-                        self.now_playing_duration_ms(idx)
-                            .map(|ms| self.frame_counter + ms as u64 * 30 / 1000)
+                        let started = self.player_started_frame;
+                        self.now_playing_duration_ms(idx).map(|ms| started + ms as u64 * 30 / 1000)
                     } else {
                         None
                     };
@@ -8695,6 +8700,7 @@ impl Eapp {
                     (1, Some(at)) => {
                         let gap = self.frame_counter.saturating_sub(at);
                         self.player_end_frame = self.player_end_frame.map(|e| e + gap);
+                        self.player_started_frame += gap;
                     }
                     _ => {}
                 }
@@ -8710,6 +8716,18 @@ impl Eapp {
                     self.player_end_frame = None;
                 }
                 Some(self.player_state)
+            }
+            // The playing entry's position in milliseconds (0 when stopped).
+            60 => {
+                if self.player_state == 1 && self.player_end_frame.is_some_and(|e| self.frame_counter >= e) {
+                    self.player_state = 0;
+                    self.player_end_frame = None;
+                }
+                if self.player_state == 0 {
+                    return Some(0);
+                }
+                let now = self.player_paused_at.unwrap_or(self.frame_counter);
+                Some((now.saturating_sub(self.player_started_frame) * 1000 / 30) as u32)
             }
             // Repeat mode, masked to a byte; above 2 is rejected downstream.
             48 => {
