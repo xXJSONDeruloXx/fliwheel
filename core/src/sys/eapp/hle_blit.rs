@@ -29,6 +29,8 @@ pub(super) enum Loop {
     Mask,
     /// The bilinear-filtered, alpha-masked texture blit, 0x18099b60..0x18099fb0.
     Tex2,
+    /// The unscaled 8-bit coverage mask over a solid colour, 0x1808851c..0x1808858c.
+    Mask8,
 }
 
 pub(super) const SPAN_PC: u32 = 0x1809_daf4;
@@ -41,6 +43,8 @@ pub(super) const MASK_PC: u32 = 0x1808_bc30;
 const MASK_EXIT: u32 = 0x1808_bd80;
 pub(super) const TEX2_PC: u32 = 0x1809_9b60;
 const TEX2_EXIT: u32 = 0x1809_9fb0;
+pub(super) const MASK8_PC: u32 = 0x1808_851c;
+const MASK8_EXIT: u32 = 0x1808_858c;
 
 const SPAN_CODE: [u32; 64] = [
     0xe1a00fcc, 0xe08c0820, 0xe1a00840, 0xe59d6010, 0xe1000e8b, 0xe0868080,
@@ -180,6 +184,14 @@ const TEX2_CODE: [u32; 276] = [
     0xe59d0014, 0xe2588001, 0xe0844000, 0xe59d0010, 0xe0855000, 0x1afffeeb,
 ];
 
+const MASK8_CODE: [u32; 28] = [
+    0xe5d30000, 0xe1a00400, 0xe1200ea0, 0xe3500000, 0x0a000012, 0xe35000fe,
+    0xa1c1b0b0, 0xaa00000f, 0xe1d150b0, 0xe2054b3e, 0xe0486404, 0xe1244086,
+    0xe2046b3e, 0xe2054e7e, 0xe0497404, 0xe1244087, 0xe205501f, 0xe04a7405,
+    0xe1205087, 0xe2044e7e, 0xe1864004, 0xe200001f, 0xe1840000, 0xe1c100b0,
+    0xe25cc001, 0xe2811002, 0xe2833001, 0x1affffe3,
+];
+
 impl Loop {
     pub(super) fn at(pc: u32) -> Option<Loop> {
         match pc {
@@ -188,6 +200,7 @@ impl Loop {
             FILL_PC => Some(Loop::Fill),
             MASK_PC => Some(Loop::Mask),
             TEX2_PC => Some(Loop::Tex2),
+            MASK8_PC => Some(Loop::Mask8),
             _ => None,
         }
     }
@@ -198,6 +211,7 @@ impl Loop {
             Loop::Fill => (FILL_PC, &FILL_CODE),
             Loop::Mask => (MASK_PC, &MASK_CODE),
             Loop::Tex2 => (TEX2_PC, &TEX2_CODE),
+            Loop::Mask8 => (MASK8_PC, &MASK8_CODE),
         }
     }
     pub(super) fn exit(self) -> u32 {
@@ -207,6 +221,7 @@ impl Loop {
             Loop::Fill => FILL_EXIT,
             Loop::Mask => MASK_EXIT,
             Loop::Tex2 => TEX2_EXIT,
+            Loop::Mask8 => MASK8_EXIT,
         }
     }
     pub(super) fn index(self) -> usize {
@@ -351,6 +366,7 @@ impl Eapp {
                 Loop::Fill => fill_pixel(self, &mut t),
                 Loop::Mask => mask_pixel(self, &mut t),
                 Loop::Tex2 => tex2_pixel(self, &mut t),
+                Loop::Mask8 => mask8_pixel(self, &mut t),
             };
             let Some((cost, px)) = pixel else { break };
             if let Some((addr, v)) = px {
@@ -683,6 +699,55 @@ fn mask_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> 
     r[4] = t.ld(0x0); // bd70
     r[0] = r[0].wrapping_add(2); // bd74
     r[3] = r[3].wrapping_add(r[4]); // bd78
+    t.r = r;
+    Some((cost, out))
+}
+
+const MASK8_SKIP: u64 = 9;
+const MASK8_OPAQUE: u64 = 12;
+const MASK8_BLEND: u64 = 28;
+
+/// One pass of the unscaled mask loop (addresses on the right): the colour
+/// in fp (channels in r8/sb/sl) through the 8-bit coverage at r3, scaled by lr.
+fn mask8_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> {
+    let mut r = t.r;
+    r[0] = e.bus.r8(r[3]).ok()? as u32; // 51c ldrb r0, [r3]
+    r[0] <<= 8; // 520
+    r[0] = smulw(r[0], r[14], false); // 524 smulwb r0, r0, lr
+    t.sub_flags(r[0], 0); // 528
+    let mut out = None;
+    let cost;
+    if t.z() {
+        cost = MASK8_SKIP; // 52c beq
+    } else {
+        t.sub_flags(r[0], 0xfe); // 530
+        if t.ge() {
+            out = Some((r[1], r[11] as u16)); // 534 strhge fp, [r1]
+            cost = MASK8_OPAQUE;
+        } else {
+            r[5] = e.bus.r16(r[1]).ok()? as u32; // 53c
+            r[4] = r[5] & 0xf800; // 540
+            r[6] = r[8].wrapping_sub(r[4] << 8); // 544 sub r6, r8, r4, lsl #8
+            r[4] = smlaw(r[6], r[0], false, r[4], &mut t.q); // 548 smlawb r4, r6, r0, r4
+            r[6] = r[4] & 0xf800; // 54c
+            r[4] = r[5] & 0x7e0; // 550
+            r[7] = r[9].wrapping_sub(r[4] << 8); // 554 sub r7, sb, r4, lsl #8
+            r[4] = smlaw(r[7], r[0], false, r[4], &mut t.q); // 558
+            r[5] &= 0x1f; // 55c
+            r[7] = r[10].wrapping_sub(r[5] << 8); // 560 sub r7, sl, r5, lsl #8
+            r[0] = smlaw(r[7], r[0], false, r[5], &mut t.q); // 564 smlawb r0, r7, r0, r5
+            r[4] &= 0x7e0; // 568
+            r[4] |= r[6]; // 56c
+            r[0] &= 0x1f; // 570
+            r[0] |= r[4]; // 574
+            out = Some((r[1], r[0] as u16)); // 578 strh r0, [r1]
+            cost = MASK8_BLEND;
+        }
+    }
+    // 57c..588: subs ip, ip, #1; add r1, r1, #2; add r3, r3, #1; bne
+    r[12] = t.sub_flags(r[12], 1);
+    r[1] = r[1].wrapping_add(2);
+    r[3] = r[3].wrapping_add(1);
     t.r = r;
     Some((cost, out))
 }
