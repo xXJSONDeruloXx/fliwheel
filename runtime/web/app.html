@@ -141,6 +141,8 @@ body.android .desk { display: none; }
 
     <div class="card">
       <h2>Display and feel</h2>
+      <div class="row"><span class="grow">Interface</span>
+        <div class="seg" id="uimode" style="width:200px"><button data-v="library">Library</button><button data-v="ipod">iPod</button></div></div>
       <div class="row"><span class="grow">Housing</span>
         <div class="seg" id="housing" style="width:290px"><button data-v="white">White</button><button data-v="black">Black</button><button data-v="screen">Screen only</button></div></div>
       <div class="row" id="dualrow" hidden><span class="grow">Second screen shows the wheel</span>
@@ -402,6 +404,7 @@ async function drawSettings() {
   segOn("dual", settings.dual || "auto");
   segOn("turnstep", settings.turn_step || 2);
   segOn("ffspeed", settings.ff_speed ?? 4);
+  segOn("uimode", settings.ui || "library");
   $("rewind").checked = settings.rewind !== false;
   $("haptics").checked = settings.haptics !== false;
   $("showbtns").checked = settings.show_buttons !== false;
@@ -432,6 +435,8 @@ segClick("housing", (v) => { saveSettings({ housing: v }); segOn("housing", v); 
 segClick("dual", (v) => { saveSettings({ dual: v }); segOn("dual", v); });
 segClick("turnstep", (v) => { saveSettings({ turn_step: +v }); segOn("turnstep", v); });
 segClick("ffspeed", (v) => { saveSettings({ ff_speed: +v }); segOn("ffspeed", v); });
+// The iPod interface: an iPod's menus, driven by the click wheel.
+segClick("uimode", async (v) => { await api("/api/settings", { ui: v }); if (v === "ipod") location.replace("/play?ui=ipod"); });
 $("rewind").onchange = (e) => saveSettings({ rewind: e.target.checked });
 $("haptics").onchange = (e) => { saveSettings({ haptics: e.target.checked }); if (e.target.checked && NATIVE) NATIVE.haptic("press"); };
 $("showbtns").onchange = (e) => saveSettings({ show_buttons: e.target.checked });
@@ -554,6 +559,8 @@ requestAnimationFrame(padLoop);
 
 (async () => {
   await loadSettings();
+  // The iPod interface is a page of its own.
+  if (settings.ui === "ipod") { location.replace("/play?ui=ipod"); return; }
   info = await api("/api/info");
   // Android has no keyboard to bind or folder dialog: the wheel, the controller and imports cover it.
   document.body.classList.toggle("android", info.os === "android");

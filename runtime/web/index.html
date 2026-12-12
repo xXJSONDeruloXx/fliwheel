@@ -126,6 +126,8 @@
 
   /* App mode: no in-screen game list; housing options. */
   body.app #menu { display: none; }
+  /* The iPod interface draws its own menus; #menu only carries "Loading…". */
+  body.ipodmode #split { display: none; }
   /* Screen only: the game fills the window at the largest whole-number scale that fits. */
   body.screen #ipod { background: none; box-shadow: none; width: auto; aspect-ratio: auto; }
   body.screen #bezel { position: static; padding: 0; background: #000; border-radius: 0; box-shadow: none;
@@ -219,6 +221,7 @@
     </div>
   </div>
 </div>
+<script src="/ipod.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -236,6 +239,12 @@ const QS = new URLSearchParams(location.search);
 // On a dual-screen handheld the app shows this page twice: the game on the main
 // screen, and with ?wheelonly=1 just the wheel on the second one.
 const WHEELONLY = QS.get("wheelonly") === "1";
+// The iPod interface: menus in the device's screen, driven by the wheel. The app's
+// choice (?ui=ipod), and always on a phone.
+const IPOD = !WHEELONLY && (!APP || QS.get("ui") === "ipod");
+// A dual-screen handheld browsing the iPod menus: this wheel drives the other screen.
+const NAV = WHEELONLY && QS.get("nav") === "1";
+let ipod = null;
 const NATIVE = window.FliwheelNative;
 let settings = { keys: null, turn_step: 2, housing: "white" };
 function touchMode() {
@@ -264,6 +273,8 @@ function syncScreens() {
   if (WHEELONLY) NATIVE.fromWheel(s); else if (document.body.classList.contains("dual")) NATIVE.toWheel(s);
 }
 window.__fwSync = (s) => {
+  // The second screen's wheel, browsing the iPod menus shown here.
+  if (s.nav) { if (mode !== "game") menuInput(s.nav, s.d); return; }
   for (const k of ["housing", "haptics", "show_buttons"]) if (s[k] !== undefined && s[k] !== null) settings[k] = s[k];
   if (current && s.wheel) current.wheel = s.wheel;
   applyHousing(); applyPrefs(); if (current) showMode();
@@ -509,6 +520,294 @@ function onAudio(m) {
   }
 }
 
+// ---------- the iPod interface ----------
+// Menus after the iPod nano (3rd generation): its Games menu counts plays, and its
+// wording is used where it fits ("No Games", "Played Once", "Reset All Settings").
+const MODEL = { 1: "5G", 2: "nano" };
+let ipodInfo = {};
+// The wheel's clicker: a short tick, as the iPod's speaker made.
+function clickSound(press) {
+  if (settings.clicker === false || !actx || actx.state !== "running") return;
+  const len = Math.floor(actx.sampleRate * (press ? 0.012 : 0.006));
+  const buf = actx.createBuffer(1, len, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+  const src = actx.createBufferSource(), g = actx.createGain();
+  g.gain.value = press ? 0.18 : 0.28;
+  src.buffer = buf; src.connect(g); g.connect(actx.destination); src.start();
+}
+const playsText = (n) => (!n ? "Never Played" : n === 1 ? "Played Once" : `Played ${n} Times`);
+const gamesText = (n) => (!n ? "No Games" : n === 1 ? "1 Game" : `${n} Games`);
+const onOff = (key, on = "On", off = "Off", dflt = true) => ({
+  value: () => ((settings[key] ?? dflt) ? on : off),
+  act: () => { savePref({ [key]: !(settings[key] ?? dflt) }); applyPrefs(); },
+  adjust: () => { savePref({ [key]: !(settings[key] ?? dflt) }); applyPrefs(); },
+});
+const choice = (key, list, dflt, after) => ({
+  get: () => settings[key] ?? dflt,
+  set: (v) => { savePref({ [key]: v }); if (after) after(v); },
+  list,
+});
+function pickFiles(accept, multiple) {
+  return new Promise((done) => {
+    const i = document.createElement("input");
+    i.type = "file"; i.accept = accept; i.multiple = multiple;
+    i.onchange = () => done([...i.files]);
+    i.click();
+  });
+}
+async function importFiles(files) {
+  let ok = 0, err = "";
+  for (const f of files) {
+    const r = await (await fetch(`/api/import?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f })).json();
+    if (r.ok) ok++; else err = r.error;
+  }
+  await reloadGames();
+  return { ok, err };
+}
+async function reloadGames() {
+  const r = await (await fetch("/api/games")).json();
+  games = r.games; wsPort = r.ws;
+  games.forEach((g) => plat[g.id] = plat[g.id] && g.p.includes(plat[g.id]) ? plat[g.id] : g.model || g.p[0]);
+}
+async function playGame(g, slot) {
+  if (g.locked.includes(plat[g.id]) || g.locked.length === g.p.length) {
+    ipod.message("Games", "This game cannot be launched.", "It is a purchased copy: add your keys under Settings > Keys.");
+    return;
+  }
+  sel = games.indexOf(g);
+  await launch();
+  if (slot !== undefined && mode === "game") stateOp("load", slot);
+}
+function gameRow(g) {
+  const locked = g.locked.length === g.p.length;
+  return { label: g.title, locked, dim: locked, game: g, act: () => playGame(g), play: () => playGame(g), alt: () => ipod.show(gameScreen(g)) };
+}
+function gameSide(it) {
+  if (!it || !it.game) return { logo: "fliwheel" };
+  const g = it.game;
+  return { url: `/art/${encodeURIComponent(g.id)}`, caption: g.title, small: `${playsText(g.plays)} · ${g.p.map((p) => MODEL[p]).join(" / ")}`,
+    hint: it.hint ? "" : "▶︎▶︎  Options" };
+}
+function gamesScreen(title, list) {
+  return {
+    title, side: gameSide,
+    items: () => (list().length ? list().map(gameRow) : [{ label: gamesText(0), info: true }]),
+  };
+}
+function slotsScreen(g) {
+  return {
+    title: "Save States",
+    items: () => {
+      const slots = (g._slots || []);
+      if (!slots.length) return [{ label: "No Save States", info: true }];
+      return slots.map((s) => ({
+        label: s.slot === 0 ? "Quick" : `Slot ${s.slot}`,
+        value: () => new Date(s.time * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+        act: () => playGame(g, s.slot),
+      }));
+    },
+    side: (it) => {
+      const s = it && (g._slots || []).find((x) => (x.slot === 0 ? "Quick" : `Slot ${x.slot}`) === it.label);
+      return s ? { url: `/api/savestate-thumb?id=${encodeURIComponent(g.id)}&p=${plat[g.id]}&slot=${s.slot}&t=${s.time}`, caption: it.label, small: it.value() } : gameSide({ game: g, hint: true });
+    },
+  };
+}
+function gameScreen(g) {
+  const items = () => {
+    const rows = [{ label: "Play", act: () => playGame(g), play: () => playGame(g) }];
+    if (g.p.length > 1) rows.push({ label: "Model", choices: { get: () => plat[g.id], set: (v) => {
+      plat[g.id] = v; if (APP) fetch("/api/game-settings", { method: "POST", body: JSON.stringify({ id: g.id, model: v }) });
+    }, list: g.p.map((p) => [p, MODEL[p]]) } });
+    else rows.push({ label: "Model", value: () => MODEL[g.p[0]], info: true });
+    rows.push({ label: "Wheel", choices: { get: () => g.wheel || "press", set: (v) => {
+      g.wheel = v;
+      if (APP) fetch("/api/game-settings", { method: "POST", body: JSON.stringify({ id: g.id, wheel: v }) }); else localStorage["wheel:" + g.id] = v;
+    }, list: [["press", "Press"], ["touch", "Touch"]] } });
+    if (APP) rows.push({ label: "Save States", go: () => slotsScreen(g) });
+    const st = g.status && g.status[plat[g.id]];
+    if (st) rows.push({ label: "Status", value: () => st[0].toUpperCase() + st.slice(1), info: true });
+    rows.push({ label: playsText(g.plays), info: true });
+    if (g.note) rows.push({ label: "About This Game", go: () => ({ title: g.title, items: () => [], message: () => ({ text: g.note }) }) });
+    if (APP) rows.push({ label: "Delete Saves", go: () => confirmScreen("Delete Saves", `Delete Saves`, async () => {
+      const r = await (await fetch("/api/delete-saves", { method: "POST", body: JSON.stringify({ id: g.id }) })).json();
+      toast(r.ok ? `Deleted ${g.title}'s saves` : r.error);
+    }) });
+    return rows;
+  };
+  return {
+    title: g.title, items, side: () => gameSide({ game: g, hint: true }),
+    play: () => playGame(g),
+    onShow: async () => {
+      if (!APP) return;
+      try { g._slots = (await (await fetch(`/api/savestates?id=${encodeURIComponent(g.id)}&p=${plat[g.id]}`)).json()).slots || []; } catch (e) { g._slots = []; }
+    },
+  };
+}
+// The iPod's confirmations: the action, then Cancel.
+function confirmScreen(title, label, act) {
+  return { title, items: () => [{ label, act: async () => { await act(); ipod.back(); } }, { label: "Cancel", act: () => ipod.back() }] };
+}
+function settingsScreen() {
+  const dual = NATIVE && NATIVE.hasSecondDisplay && NATIVE.hasSecondDisplay();
+  return {
+    title: "Settings",
+    items: () => {
+      const rows = [{ label: "About", go: aboutScreen }];
+      if (APP) rows.push({ label: "Interface", choices: { get: () => "ipod", set: (v) => {
+        if (v === "library") { fetch("/api/settings", { method: "POST", body: JSON.stringify({ ui: "library" }) }).then(() => location.replace("/")); }
+      }, list: [["ipod", "iPod"], ["library", "Library"]] } });
+      rows.push({ label: "Housing", choices: choice("housing", [["white", "White"], ["black", "Black"], ["screen", "Screen Only"]], "white", () => applyHousing()) });
+      if (APP && dual) rows.push({ label: "Second Screen", choices: choice("dual", [["auto", "Wheel"], ["off", "Off"]], "auto", (v) => { if (v === "off") { NATIVE.hideWheel(); document.body.classList.remove("dual", "screen"); applyHousing(); layout(); } else showNavWheel(); }) });
+      rows.push({ label: "Clicker", ...onOff("clicker") });
+      rows.push({ label: "Haptics", ...onOff("haptics") });
+      rows.push({ label: "Device Buttons", ...onOff("show_buttons", "Shown", "Hidden") });
+      rows.push({ label: "Frame Rate", ...onOff("show_fps", "Shown", "Hidden", false) });
+      if (APP) {
+        rows.push({ label: "Rewind", ...onOff("rewind") });
+        rows.push({ label: "Fast-Forward", choices: choice("ff_speed", [[2, "2×"], [4, "4×"], [8, "8×"], [0, "Max"]], 4) });
+      }
+      rows.push({ label: "Wheel Speed", choices: choice("turn_step", [[1, "Fine"], [2, "Normal"], [4, "Fast"]], 2) });
+      if (APP) {
+        rows.push({ label: "Play on a Phone", value: () => (settings.lan ? "On" : "Off"), act: async () => {
+          await fetch("/api/settings", { method: "POST", body: JSON.stringify({ lan: !settings.lan }) });
+          settings.lan = !settings.lan;
+          toast(settings.lan ? "Restart fliwheel to let phones in" : "Phones can no longer connect after a restart");
+        } });
+        rows.push({ label: "Keys", go: keysScreen });
+        if (!NATIVE) rows.push({ label: "Game Folders", go: foldersScreen });
+        rows.push({ label: "Import Games", act: async () => {
+          const files = await pickFiles(".ipg,.zip", true);
+          if (!files.length) return;
+          toast("Importing…");
+          const r = await importFiles(files);
+          toast(r.ok ? `Imported ${r.ok} file${r.ok > 1 ? "s" : ""}` : r.err || "Nothing imported");
+        } });
+      }
+      rows.push({ label: "Reset Settings", go: () => confirmScreen("Reset Settings", "Reset All Settings", async () => {
+        const keys = ["housing", "haptics", "show_buttons", "show_fps", "clicker", "turn_step", "rewind", "ff_speed", "dual"];
+        if (APP) await fetch("/api/settings", { method: "POST", body: JSON.stringify(Object.fromEntries(keys.map((k) => [k, null]))) });
+        else for (const k of keys) delete localStorage["pref:" + k];
+        if (APP) Object.assign(settings, await (await fetch("/api/settings")).json());
+        else for (const k of keys) delete settings[k];
+        if (!APP) { delete localStorage.skin; settings.housing = "white"; }
+        applyHousing(); applyPrefs();
+      }) });
+      return rows;
+    },
+  };
+}
+function aboutScreen() {
+  const n5 = games.filter((g) => g.p.includes(1)).length, nn = games.filter((g) => g.p.includes(2)).length;
+  return {
+    title: "About",
+    items: () => [
+      { label: "fliwheel", value: () => ipodInfo.version || "", info: true },
+      { label: "Games", value: () => String(games.length), info: true },
+      { label: "5G", value: () => gamesText(n5), info: true },
+      { label: "nano", value: () => gamesText(nn), info: true },
+      ...(ipodInfo.lan_url ? [{ label: "Phones", value: () => ipodInfo.lan_url, info: true }] : []),
+      ...(ipodInfo.data_dir ? [{ label: "Data", value: () => ipodInfo.data_dir, info: true }] : []),
+    ],
+  };
+}
+function keysScreen() {
+  let k = null;
+  return {
+    title: "Keys",
+    onShow: async () => { k = await (await fetch("/api/keys")).json(); ipod.refresh(); },
+    items: () => [
+      { label: "Accounts", value: () => (k ? String(k.accounts) : "…"), info: true },
+      { label: "Game Keys", value: () => (k ? String(k.contents) : "…"), info: true },
+      { label: "Need a Key", value: () => (k ? gamesText(k.locked.length) : "…"), info: true },
+      { label: "Add keys.txt", act: async () => {
+        const files = await pickFiles(".txt,text/plain", false);
+        if (!files.length) return;
+        const r = await importFiles(files);
+        toast(r.ok ? "Keys added" : r.err || "No keys added");
+        k = await (await fetch("/api/keys")).json(); ipod.refresh();
+      } },
+    ],
+  };
+}
+function foldersScreen() {
+  return {
+    title: "Game Folders",
+    items: () => [
+      ...(settings.folders || []).map((f) => ({ label: f.split(/[\\/]/).filter(Boolean).pop() || f, value: () => "", go: () => confirmScreen("Remove Folder", "Remove " + (f.split(/[\\/]/).filter(Boolean).pop() || f), async () => {
+        await fetch("/api/folders", { method: "POST", body: JSON.stringify({ remove: f }) });
+        Object.assign(settings, await (await fetch("/api/settings")).json()); await reloadGames();
+      }) })),
+      { label: "Add Folder", act: async () => {
+        if (!ipodInfo.can_pick_folder) { toast("Use the Library interface to type a folder's path"); return; }
+        const r = await (await fetch("/api/pick-folder", { method: "POST", body: "{}" })).json();
+        if (!r.path) return;
+        const a = await (await fetch("/api/folders", { method: "POST", body: JSON.stringify({ add: r.path }) })).json();
+        if (!a.ok) { toast(a.error); return; }
+        Object.assign(settings, await (await fetch("/api/settings")).json()); await reloadGames();
+        toast(gamesText(games.length)); ipod.refresh();
+      } },
+    ],
+  };
+}
+function mainScreen() {
+  const playable = () => games.filter((g) => g.locked.length < g.p.length);
+  const recent = () => games.filter((g) => g.last).sort((a, b) => b.last - a.last).slice(0, 12);
+  return {
+    title: "fliwheel",
+    items: () => {
+      const rows = [{ label: "Games", go: () => gamesScreen("Games", () => games) }];
+      if (recent().length) rows.push({ label: "Recently Played", go: () => gamesScreen("Recently Played", recent) });
+      rows.push({ label: "Shuffle Games", act: () => {
+        const list = playable();
+        if (list.length) { const g = list[Math.floor(Math.random() * list.length)]; plat[g.id] = g.p.find((p) => !g.locked.includes(p)) || plat[g.id]; playGame(g); }
+      } });
+      rows.push({ label: "Settings", go: settingsScreen });
+      return rows;
+    },
+    side: (it) => {
+      const last = recent()[0];
+      if (it && it.label === "Recently Played" && last) return gameSide({ game: last, hint: true });
+      return { logo: it && it.label === "Settings" ? "Settings" : "fliwheel" };
+    },
+  };
+}
+async function startIpod() {
+  document.body.classList.add("ipodmode");
+  if (APP) { try { ipodInfo = await (await fetch("/api/info")).json(); } catch (e) {} }
+  ipod = IpodUI({
+    screen: $("screen"),
+    click: () => { unlockAudio(); clickSound(false); haptic("tick"); },
+    press: () => { unlockAudio(); clickSound(true); haptic("press"); },
+  });
+  $("menu").style.display = "none";
+  $("p-quit").textContent = "Quit to Menu";
+  ipod.reset(mainScreen());
+  ipod.visible(true);
+  showNavWheel();
+}
+// Dual-screen handhelds: the wheel on the other screen drives the menus too.
+function showNavWheel() {
+  if (!APP || !IPOD || !NATIVE || settings.dual === "off" || !NATIVE.hasSecondDisplay()) return;
+  document.body.classList.add("dual", "screen");
+  NATIVE.showWheel(`${location.origin}/play?wheelonly=1&nav=1`);
+  applyHousing(); layout();
+}
+// Menu-time input from any source: the wheel, keys, a controller, the other screen.
+function menuInput(name, d) {
+  if (NAV) { if (NATIVE && NATIVE.fromWheel) NATIVE.fromWheel(JSON.stringify({ nav: name, d: d || 0 })); return; }
+  if (ipod) { ipod.input(name, d); return; }
+  if (name === "turn") menuMove(d);
+  else if (name === "action" || name === "play") launch();
+  else if (name === "left" || name === "right") menuToggle();
+}
+if (IPOD && APP) {
+  // Android's back button reaches this page directly: pause a game, else step back.
+  window.__fwBack = () => {
+    if (mode === "game") { setPaused(!paused()); return true; }
+    return ipod ? ipod.back() : false;
+  };
+}
+
 // ---------- menu ----------
 async function loadGames() {
   const r = await (await fetch("/api/games")).json();
@@ -520,6 +819,17 @@ async function loadGames() {
     try { Object.assign(settings, await (await fetch("/api/settings")).json()); } catch (e) {}
     applyHousing(); applyPrefs();
     if (NATIVE) document.querySelector("#p-resume small").textContent = "Start";
+    if (NAV) {
+      // The second screen's wheel while the iPod menus show on the first.
+      document.body.classList.add("wheelonly");
+      mode = "nav";
+      return;
+    }
+    if (IPOD && !QS.get("id")) {
+      $("back").textContent = "❚❚ Menu";
+      await startIpod();
+      return;
+    }
     const i = games.findIndex((g) => g.id === QS.get("id"));
     if (i < 0) { location.href = "/"; return; }
     sel = i; if (QS.get("p")) plat[games[i].id] = +QS.get("p");
@@ -536,16 +846,9 @@ async function loadGames() {
   settings.housing = HOUSINGS.includes(localStorage.skin) ? localStorage.skin : (localStorage.skin === "b" ? "black" : "white");
   for (const k of ["haptics", "show_buttons", "show_fps"]) { try { const v = localStorage["pref:" + k]; if (v !== undefined) settings[k] = JSON.parse(v); } catch (e) {} }
   applyHousing(); applyPrefs();
-  const rows = $("rows"); rows.innerHTML = "";
-  games.forEach((g, i) => {
-    const d = document.createElement("div");
-    d.className = "row"; d.innerHTML = `<span></span><b class="chev">›</b>`;
-    d.firstChild.textContent = g.title;
-    d.addEventListener("click", () => { if (sel === i) launch(); else { sel = i; drawMenu(); } });
-    rows.appendChild(d);
-  });
+  for (const k of ["clicker", "turn_step"]) { try { const v = localStorage["pref:" + k]; if (v !== undefined) settings[k] = JSON.parse(v); } catch (e) {} }
+  await startIpod();
   const st = await (await fetch("/api/state")).json();
-  drawMenu();
   if (st.session) {
     // A game is already running (the page was reloaded): rejoin it.
     const i = games.findIndex((g) => g.id === st.session.id);
@@ -579,23 +882,30 @@ function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.displ
 async function launch(restart) {
   const g = games[sel]; if (!g) return;
   unlockAudio();
-  if (APP) { $("menu").style.display = "flex"; }
+  if (APP || ipod) { $("menu").style.display = "flex"; }
+  if (ipod && !restart) ipod.visible(false);
   showMsg(`Loading ${g.title}…`);
   if (restart) onAudio({ a: "stop" });
   const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id] }) });
   const j = await r.json();
   if (!j.ok) {
+    if (ipod) {
+      showMsg(""); $("menu").style.display = "none"; ipod.visible(true);
+      ipod.message("Games", "This game cannot be launched.", j.error);
+      return;
+    }
     showMsg(`Could not start: ${j.error}`);
     if (APP) setTimeout(() => exitGame(), 4000); else setTimeout(() => showMsg(""), 2500);
     return;
   }
   showMsg("");
-  if (APP) $("menu").style.display = "none";
+  if (APP || ipod) $("menu").style.display = "none";
   if (restart && ws) return;
   enterGame(g);
 }
 function enterGame(g) {
   current = g;
+  if (ipod) ipod.visible(false);
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; rwbtn.style.display = ffbtn.style.display = "block"; showMode(); $("fps").textContent = ""; applyPrefs();
   if (APP) { $("back").textContent = "❚❚ Menu"; $("ptitle").textContent = g.title; }
@@ -615,6 +925,14 @@ async function exitGame() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   if (NATIVE && document.body.classList.contains("dual")) NATIVE.hideWheel();
   await fetch("/api/stop", { method: "POST" });
+  if (ipod) {
+    // Back to the iPod's menus, with play counts brought up to date.
+    $("menu").style.display = "none";
+    await reloadGames();
+    ipod.visible(true); ipod.refresh();
+    showNavWheel();
+    return;
+  }
   if (APP) {
     // Back to the library: the app page holds this one in a frame.
     if (parent !== window) parent.postMessage({ fliwheel: "quit" }, "*"); else location.href = "/";
@@ -679,8 +997,7 @@ function pressButton(name, down) {
   wheel.classList.toggle("pressed-" + CLASS[name], down);
   if (mode === "game") { send({ k: name, d: down }); return; }
   if (!down) return;
-  if (name === "right" || name === "left") menuToggle();
-  if (name === "play") launch();
+  menuInput(name);
 }
 let finger = null;
 wheel.addEventListener("pointerdown", (e) => {
@@ -725,8 +1042,8 @@ wheel.addEventListener("pointermove", (e) => {
     send({ w: d / 7.5 });
   } else {
     finger.acc += d;
-    while (finger.acc >= 18) { finger.acc -= 18; menuMove(1); }
-    while (finger.acc <= -18) { finger.acc += 18; menuMove(-1); }
+    while (finger.acc >= 18) { finger.acc -= 18; menuInput("turn", 1); }
+    while (finger.acc <= -18) { finger.acc += 18; menuInput("turn", -1); }
   }
 });
 function endFinger(e) {
@@ -743,7 +1060,7 @@ wheel.addEventListener("pointercancel", endFinger);
 center.addEventListener("pointerdown", (e) => {
   e.stopPropagation(); e.preventDefault(); unlockAudio();
   center.setPointerCapture(e.pointerId); center.classList.add("down"); haptic("press");
-  if (mode === "game") hold("action", true); else launch();
+  if (mode === "game") hold("action", true); else menuInput("action");
 });
 const centerUp = () => { center.classList.remove("down"); if (mode === "game") hold("action", false); };
 center.addEventListener("pointerup", centerUp);
@@ -791,10 +1108,17 @@ addEventListener("keydown", (e) => {
   if (e.repeat) { if (bindingFor(e.key)) e.preventDefault(); return; }
   unlockAudio();
   // Still loading in the app: Esc gives up and goes back to the library.
-  if (APP && mode === "menu" && e.key === "Escape") { exitGame(); return; }
-  if (mode === "menu") {
-    if (e.key === "ArrowDown") menuMove(1); else if (e.key === "ArrowUp") menuMove(-1);
-    else if (e.key === "Enter") launch(); else if (e.key === "ArrowLeft" || e.key === "ArrowRight") menuToggle();
+  if (APP && !IPOD && mode === "menu" && e.key === "Escape") { exitGame(); return; }
+  if (mode === "menu" || mode === "nav") {
+    // Arrows move, Enter selects, Esc or Backspace goes back, left and right
+    // change a setting or (Right) open a game's options, P plays.
+    const k = e.key;
+    const name = k === "ArrowDown" ? "down" : k === "ArrowUp" ? "up" : k === "Enter" || k === " " ? "action"
+      : k === "Escape" || k === "Backspace" ? "menu" : k === "ArrowLeft" ? "left" : k === "ArrowRight" ? "right"
+      : k.toLowerCase() === "p" ? "play" : null;
+    if (!name) return;
+    e.preventDefault();
+    if (name === "down" || name === "up") menuInput("turn", name === "down" ? 1 : -1); else menuInput(name);
     return;
   }
   const name = bindingFor(e.key);
@@ -897,9 +1221,16 @@ function padLoop() {
       if (!!pressed[6] !== !!padPrev[6]) timeCtl("rw", !!pressed[6]);
       if (!!pressed[7] !== !!padPrev[7]) timeCtl("ff", !!pressed[7]);
     }
-  } else if (!APP) {
-    if (edge(13)) menuMove(1); if (edge(12)) menuMove(-1);
-    if (edge(14) || edge(15)) menuToggle(); if (edge(0)) launch();
+  } else if (ipod || NAV || !APP) {
+    // Menus: the D-pad or left stick moves (repeating while held), A selects,
+    // B goes back, left and right change a setting, Start plays; the shoulders
+    // turn the wheel too.
+    for (const [i, d] of [[13, 1], [12, -1], [5, 1], [4, -1]]) {
+      if (edge(i)) { menuInput("turn", d); padRepeat[i] = now + 320; }
+      else if (pressed[i] && now > (padRepeat[i] || 0)) { menuInput("turn", d); padRepeat[i] = now + 70; }
+    }
+    if (edge(14)) menuInput("left"); if (edge(15)) menuInput("right");
+    if (edge(0)) menuInput("action"); if (edge(1)) menuInput("menu"); if (edge(9)) menuInput("play");
   }
   padPrev = pressed;
   requestAnimationFrame(padLoop);

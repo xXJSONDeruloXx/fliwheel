@@ -30,6 +30,7 @@ use crate::states;
 
 const APP_PAGE: &str = include_str!("../web/app.html");
 const PLAY_PAGE: &str = include_str!("../web/index.html");
+const IPOD_JS: &str = include_str!("../web/ipod.js");
 
 /// Opens a native folder picker; the desktop app supplies one.
 pub type FolderPicker = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -537,6 +538,10 @@ fn page(name: &str, built_in: &str) -> Vec<u8> {
 
 fn games_json(shared: &Shared) -> Value {
     let games = shared.games.read().unwrap().clone();
+    let (plays, last) = {
+        let s = shared.settings.lock().unwrap();
+        (s.plays.clone(), s.last_played.clone())
+    };
     let list: Vec<Value> = games
         .iter()
         .map(|g| {
@@ -548,6 +553,8 @@ fn games_json(shared: &Shared) -> Value {
                 "status": e.map(|e| json!({"1": e.status.g5, "2": e.status.nano})),
                 "note": e.and_then(|e| e.note.clone()),
                 "db_wheel": e.and_then(|e| e.wheel.clone()),
+                "plays": plays.get(&g.id).copied().unwrap_or(0),
+                "last": last.get(&g.id).copied().unwrap_or(0),
             })
         })
         .collect();
@@ -672,6 +679,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 respond(req, 200, "text/html; charset=utf-8", page(name, built_in))
             }
             (true, "/app") => respond(req, 200, "text/html; charset=utf-8", page("app.html", APP_PAGE)),
+            (true, "/ipod.js") => respond(req, 200, "text/javascript; charset=utf-8", page("ipod.js", IPOD_JS)),
             (true, "/play") | (true, "/phone") => {
                 respond(req, 200, "text/html; charset=utf-8", page("index.html", PLAY_PAGE))
             }
@@ -841,7 +849,20 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                     None => shared.game(&id).map(|g| shared.resolved(&g).0).unwrap_or(1),
                 };
                 match start_session(&shared, &id, p) {
-                    Ok(title) => json_reply(req, 200, json!({"ok": true, "title": title})),
+                    Ok(title) => {
+                        // The iPod's Games menu counts plays; Recently Played orders by the last.
+                        {
+                            let mut s = shared.settings.lock().unwrap();
+                            *s.plays.entry(id.clone()).or_insert(0) += 1;
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            s.last_played.insert(id.clone(), now);
+                        }
+                        shared.save_settings();
+                        json_reply(req, 200, json!({"ok": true, "title": title}))
+                    }
                     Err(e) => json_reply(req, 500, json!({"ok": false, "error": e})),
                 }
             }
@@ -851,7 +872,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             }
             // Save-state slots of the running game.
             (true, "/api/savestates") => {
-                let dir = shared.session.lock().unwrap().as_ref().map(|s| s.slots.clone());
+                let dir = slot_dir_for(&shared, &query);
                 match dir {
                     Some(d) => json_reply(req, 200, json!({"slots": states::list_slots(&d), "count": states::SLOTS})),
                     None => json_reply(req, 404, json!({"error": "no game is running"})),
@@ -859,7 +880,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             }
             (true, "/api/savestate-thumb") => {
                 let slot = query_u32(&query, "slot").unwrap_or(0);
-                let dir = shared.session.lock().unwrap().as_ref().map(|s| s.slots.clone());
+                let dir = slot_dir_for(&shared, &query);
                 match dir.and_then(|d| states::thumb(&d, slot)) {
                     Some(png) => respond(req, 200, "image/png", png),
                     None => respond(req, 404, "text/plain", b"empty".to_vec()),
@@ -905,6 +926,17 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
             }
             _ => respond(req, 404, "text/plain", b"not found".to_vec()),
         }
+    }
+}
+
+/// The save-state folder a request means: `id` and `p` in the query name a game and
+/// model (the iPod interface lists a game's slots before starting it); else the
+/// running game's.
+fn slot_dir_for(shared: &Shared, query: &str) -> Option<PathBuf> {
+    let id = query.split('&').find_map(|kv| kv.strip_prefix("id=")).map(percent_decode);
+    match (id, query_u32(query, "p")) {
+        (Some(id), Some(p)) if shared.game(&id).is_some() => Some(states::slot_dir(&shared.opts.data_dir, &id, p)),
+        _ => shared.session.lock().unwrap().as_ref().map(|s| s.slots.clone()),
     }
 }
 

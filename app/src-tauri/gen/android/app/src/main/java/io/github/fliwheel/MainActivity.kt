@@ -141,9 +141,11 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun fromWheel(json: String) {
       runOnUiThread {
+        // The game in the library's frame, or (the iPod interface) this page itself.
         webView?.evaluateJavascript(
           "(function(){var f=document.getElementById('player');" +
-            "if(f&&f.contentWindow&&f.contentWindow.__fwSync)f.contentWindow.__fwSync($json);})()", null
+            "if(f&&f.contentWindow&&f.contentWindow.__fwSync)f.contentWindow.__fwSync($json);" +
+            "else if(window.__fwSync)window.__fwSync($json);})()", null
         )
       }
     }
@@ -154,7 +156,7 @@ class MainActivity : TauriActivity() {
       runOnUiThread {
         webView?.evaluateJavascript(
           "(function(){var f=document.getElementById('player');" +
-            "if(f&&f.contentWindow)f.contentWindow.postMessage({fliwheel:'pause'},'*');})()", null
+            "(f&&f.contentWindow?f.contentWindow:window).postMessage({fliwheel:'pause'},'*');})()", null
         )
       }
     }

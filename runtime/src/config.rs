@@ -37,6 +37,14 @@ pub struct Settings {
     pub rewind: bool,
     /// Fast-forward speed: a multiple of normal (0 = as fast as the device can).
     pub ff_speed: u32,
+    /// The app's interface: "library" (the grid of games) or "ipod" (an iPod's menus,
+    /// driven by the click wheel).
+    pub ui: String,
+    /// The iPod interface's click as the wheel turns.
+    pub clicker: bool,
+    /// Times each game was started, and when last (Unix seconds), by game id.
+    pub plays: HashMap<String, u32>,
+    pub last_played: HashMap<String, u64>,
     /// Keyboard bindings: wheel input name -> `KeyboardEvent.key` values.
     pub keys: HashMap<String, Vec<String>>,
     /// Wheel turn per gamepad shoulder press or keyboard turn key.
@@ -57,6 +65,10 @@ impl Default for Settings {
             show_fps: false,
             rewind: true,
             ff_speed: 4,
+            ui: "library".into(),
+            clicker: true,
+            plays: HashMap::new(),
+            last_played: HashMap::new(),
             keys: default_keys(),
             turn_step: 2.0,
             games: HashMap::new(),
