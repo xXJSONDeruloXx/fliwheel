@@ -16,6 +16,10 @@ ships no games and no keys: you bring the copies you own.
 <img src="docs/images/app/desktop-options.jpg" width="49%" alt="A game's options: model and wheel mode">
 <img src="docs/images/app/desktop-pause.jpg" width="49%" alt="The pause menu">
 <img src="docs/images/app/android-library.jpg" width="49%" alt="The library on an Android handheld">
+<img src="docs/images/app/ipod-interface.jpg" width="49%" alt="The iPod interface: main menu and the game list with artwork">
+</p>
+<p>
+<img src="docs/images/app/ipod-firmware.jpg" width="98%" alt="iPod Firmware: Apple's RetailOS main menu, Extras and the built-in Brick">
 </p>
 
 - **Adding games:** point it at a folder of game bundles, a copy of an iPod's
