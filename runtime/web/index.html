@@ -302,6 +302,8 @@ window.__fwSync = (s) => {
   // The game screen paused or resumed (wheel side), and the wheel moving its pause menu.
   if (s.paused !== undefined) { wheelPaused = !!s.paused; pauseTurnAcc = 0; return; }
   if (s.pnav) { if (mode === "game" && paused()) { haptic("tick"); pauseNav(s.pnav); } return; }
+  // A wheel page just loaded on the other screen (the app came back): tell it the state.
+  if (s.hello) { if (mode === "game" && NATIVE && NATIVE.toWheel) NATIVE.toWheel(JSON.stringify({ paused: paused() })); return; }
   for (const k of ["housing", "haptics", "show_buttons"]) if (s[k] !== undefined && s[k] !== null) settings[k] = s[k];
   if (current && s.wheel) current.wheel = s.wheel;
   applyHousing(); applyPrefs(); if (current) showMode();
@@ -981,6 +983,7 @@ async function loadGames() {
       document.body.classList.add("wheelonly");
       enterGame(games[i]);
       revealUI();
+      if (NATIVE && NATIVE.fromWheel) NATIVE.fromWheel(JSON.stringify({ hello: 1 }));
       return;
     }
     $("back").textContent = "◀ Library";

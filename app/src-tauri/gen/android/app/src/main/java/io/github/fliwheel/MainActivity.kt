@@ -23,6 +23,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
   private var wheel: WheelPresentation? = null
+  /** The page the second screen shows, kept while the app is in the background. */
+  private var wheelUrl: String? = null
 
   // Controller state in the page's standard-gamepad layout: a bit per button
   // (0 A, 1 B, 2 X, 3 Y, 4 L1, 5 R1, 6 L2, 7 R2, 8 Select, 9 Start, 10 L3, 11 R3,
@@ -62,6 +64,23 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     suspendPage(false)
+  }
+
+  // Home or another app: the wheel's window on the second screen belongs to this app and
+  // would stay up over the other screen's launcher. Take it down while the app is away and
+  // put it back on return (the page there asks the game screen for its state as it loads).
+  override fun onStop() {
+    wheel?.dismiss()
+    wheel = null
+    super.onStop()
+  }
+
+  override fun onStart() {
+    super.onStart()
+    val url = wheelUrl ?: return
+    if (wheel != null) return
+    val d = secondDisplay() ?: return
+    wheel = WheelPresentation(this, d, url).also { it.show() }
   }
 
   /** The game page may be the library's `player` iframe or the window itself. */
@@ -188,6 +207,7 @@ class MainActivity : TauriActivity() {
       runOnUiThread {
         val d = secondDisplay() ?: return@runOnUiThread
         wheel?.dismiss()
+        wheelUrl = url
         wheel = WheelPresentation(this@MainActivity, d, url).also { it.show() }
       }
     }
@@ -197,6 +217,7 @@ class MainActivity : TauriActivity() {
       runOnUiThread {
         wheel?.dismiss()
         wheel = null
+        wheelUrl = null
       }
     }
 
