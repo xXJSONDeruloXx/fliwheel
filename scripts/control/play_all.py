@@ -35,6 +35,7 @@ DB = {k.upper(): v for k, v in DB.items()}
 LIVE_ENV = {'FLIWHEEL_EXPERIMENTAL_GL_HLE': '1', 'FLIWHEEL_GL_GATE_B': '1',
             'FLIWHEEL_GL_LIVE_CONTINUOUS': '1', 'FLIWHEEL_GL_PRESENT_VFLIP': '1'}
 PLATFORM = None
+EXTRA = 0
 
 
 def models(gid):
@@ -84,8 +85,16 @@ def run(job):
     # `p1` / `p2` hold what differs on the 5G or the nano version.
     if PLATFORM and ('p%d' % PLATFORM) in route:
         route = {**route, **route['p%d' % PLATFORM]}
-    steps = route.get('steps') or generic_route(route)
+    steps = list(route.get('steps') or generic_route(route))
+    # --extra N: N more rounds of mixed play (turns both ways, Action, the side buttons),
+    # about 230 frames each, a screenshot per round.
+    for i in range(EXTRA):
+        side = 'right' if i % 2 == 0 else 'left'
+        steps += ['wheel 2 10', 'wait 20', 'press action 3', 'wait 60', 'press %s 3' % side, 'wait 40',
+                  'wheel -2 10', 'wait 20', 'press action 3', 'wait 60', 'snap']
     env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'))
+    # Info level for EAPP, so a game that quits by its own Exit says so in the log.
+    env.setdefault('RUST_LOG', 'EAPP=info')
     if DB.get(gid, {}).get('gl') == 'live':
         env.update(LIVE_ENV)
     if PLATFORM:
@@ -97,8 +106,9 @@ def run(job):
     sock = None
     for _ in range(100):
         try:
-            # A step that takes this long means the guest never finished a frame (a hang).
-            sock = socket.create_connection(('127.0.0.1', port), timeout=90)
+            # A step that takes this long means the guest never finished a frame (a hang). Heavy
+            # frames (Reversi's AI) can take over 90 s when many runs share the CPU.
+            sock = socket.create_connection(('127.0.0.1', port), timeout=240)
             break
         except OSError:
             if proc.poll() is not None:
@@ -134,6 +144,11 @@ def run(job):
     log.close()
     text = open(os.path.join(d, 'eapp.log'), errors='replace').read()
     fault = re.search(r'fatal eapp error[^\n]{0,160}|panicked at[^\n]{0,160}', text)
+    # The game left by its own Exit: not a hang, but the route stopped playing.
+    quit_at = re.search(r'frame (\d+): the game quit', text)
+    if quit_at and hung:
+        hung = False
+        ok = True
     shots = [s for s in shots if os.path.exists(s)]
     if shots:
         ims = [Image.open(s).convert('RGB') for s in shots]
@@ -143,7 +158,8 @@ def run(job):
             sheet.paste(im, ((i % 4) * w, (i // 4) * h))
         sheet.save(os.path.join(d, 'sheet.png'))
     res = {'id': gid, 'platform': PLATFORM, 'name': name, 'alive': ok and not fault and not hung, 'frames': frame, 'shots': len(shots),
-           'fault': fault.group(0) if fault else ('hang: no frame for 90 s' if hung else None), 'route': 'title' if route.keys() - {'env'} else 'generic'}
+           'fault': fault.group(0) if fault else ('hang: no frame for 240 s' if hung else None), 'route': 'title' if route.keys() - {'env'} else 'generic',
+           'quit_at': int(quit_at.group(1)) if quit_at else None}
     json.dump(res, open(os.path.join(d, 'result.json'), 'w'), indent=1)
     print(json.dumps(res), flush=True)
     return res
@@ -160,6 +176,9 @@ def main():
         elif a[0] == '--platform':
             global PLATFORM
             PLATFORM = int(a[1])
+        elif a[0] == '--extra':
+            global EXTRA
+            EXTRA = int(a[1])
         a = a[2:]
     todo = [b for b in bundles(lib) if (not only or b[0] in only) and (not PLATFORM or PLATFORM in models(b[0]))]
     os.makedirs(out, exist_ok=True)
