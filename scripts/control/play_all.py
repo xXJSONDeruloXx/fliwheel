@@ -36,6 +36,7 @@ LIVE_ENV = {'FLIWHEEL_EXPERIMENTAL_GL_HLE': '1', 'FLIWHEEL_GL_GATE_B': '1',
             'FLIWHEEL_GL_LIVE_CONTINUOUS': '1', 'FLIWHEEL_GL_PRESENT_VFLIP': '1'}
 PLATFORM = None
 EXTRA = 0
+IDLE = 0
 
 
 def models(gid):
@@ -92,6 +93,12 @@ def run(job):
         side = 'right' if i % 2 == 0 else 'left'
         steps += ['wheel 2 10', 'wait 20', 'press action 3', 'wait 60', 'press %s 3' % side, 'wait 40',
                   'wheel -2 10', 'wait 20', 'press action 3', 'wait 60', 'snap']
+    # --idle N: then N frames with no input, a screenshot every 300: games with lives or a
+    # timer run themselves to their game-over screen.
+    # Games quit by themselves after 3 minutes (5400 frames) with no input, so a short Left
+    # tap every 1500 frames keeps them running without steering the play.
+    for i in range(IDLE // 300):
+        steps += ['wait 300', 'snap'] + (['press left 1'] if i % 5 == 4 else [])
     env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'))
     # Info level for EAPP, so a game that quits by its own Exit says so in the log.
     env.setdefault('RUST_LOG', 'EAPP=info')
@@ -179,6 +186,9 @@ def main():
         elif a[0] == '--extra':
             global EXTRA
             EXTRA = int(a[1])
+        elif a[0] == '--idle':
+            global IDLE
+            IDLE = int(a[1])
         a = a[2:]
     todo = [b for b in bundles(lib) if (not only or b[0] in only) and (not PLATFORM or PLATFORM in models(b[0]))]
     os.makedirs(out, exist_ok=True)
