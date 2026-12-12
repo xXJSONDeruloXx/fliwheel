@@ -78,9 +78,13 @@ struct Session {
 /// The library entry that boots Apple's own firmware rather than a game.
 pub const FIRMWARE_ID: &str = "ipod-firmware";
 
-fn start_firmware(shared: &Arc<Shared>) -> Result<String, String> {
+fn start_firmware(shared: &Arc<Shared>, cold: bool) -> Result<String, String> {
     let _starting = shared.starting.lock().unwrap();
     stop_session(shared);
+    // Restart: forget the parked iPod (written just now by the stop) and boot it afresh.
+    if cold {
+        firmware::forget_parked(&firmware::drive_path(&firmware::dir(&shared.opts.data_dir)));
+    }
     let stops_at_start = shared.stops.load(Ordering::SeqCst);
     let dir = firmware::dir(&shared.opts.data_dir);
     let drive = firmware::prepare(&dir, firmware::download)?;
@@ -268,7 +272,7 @@ fn stop_session(shared: &Shared) {
 
 fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String, String> {
     if id == FIRMWARE_ID {
-        return start_firmware(shared);
+        return start_firmware(shared, false);
     }
     let game = shared.game(id).ok_or_else(|| format!("no game {}", id))?;
     let platform = if game.platforms.contains(&platform) { platform } else { game.platforms[0] };
@@ -981,7 +985,12 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                     Some(p) => p as u32,
                     None => shared.game(&id).map(|g| shared.resolved(&g).0).unwrap_or(1),
                 };
-                match start_session(&shared, &id, p) {
+                let started = if id == FIRMWARE_ID {
+                    start_firmware(&shared, v.get("cold").and_then(|x| x.as_bool()).unwrap_or(false))
+                } else {
+                    start_session(&shared, &id, p)
+                };
+                match started {
                     Ok(title) => {
                         // The iPod's Games menu counts plays; Recently Played orders by the last.
                         {

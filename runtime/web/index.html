@@ -167,7 +167,7 @@
   body.dual #wheel, body.dual #pills { display: none !important; }
   body.wheelonly .pill { font-size: 2.8vh; padding: .5em 1.2em; }
   /* Apple's firmware keeps its own state: no save states, rewind or wheel modes for it. */
-  body.firmware #p-save, body.firmware #p-load, body.firmware #p-wheel, body.firmware #p-restart,
+  body.firmware #p-save, body.firmware #p-load, body.firmware #p-wheel,
   body.firmware #mode, body.firmware #rwbtn, body.firmware #ffbtn { display: none !important; }
   body.wheelonly #pills { bottom: 3vh; left: 4vw; right: 4vw; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 11; background: rgba(20,22,26,.9);
@@ -900,7 +900,7 @@ async function launch(restart) {
   if (ipod && !restart) ipod.visible(false);
   showMsg(`Loading ${g.title}…`);
   if (restart) onAudio({ a: "stop" });
-  const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id] }) });
+  const r = await fetch("/api/start", { method: "POST", body: JSON.stringify({ id: g.id, p: plat[g.id], cold: !!(restart && g.firmware) }) });
   const j = await r.json();
   if (!j.ok) {
     if (ipod) {
@@ -920,6 +920,7 @@ async function launch(restart) {
 function enterGame(g) {
   current = g;
   document.body.classList.toggle("firmware", !!g.firmware);
+  $("p-restart").textContent = g.firmware ? "Restart iPod" : "Restart game";
   if (ipod) ipod.visible(false);
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
   mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; rwbtn.style.display = ffbtn.style.display = "block"; showMode(); $("fps").textContent = ""; applyPrefs();

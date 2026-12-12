@@ -243,6 +243,11 @@ fn park_path(drive: &Path) -> PathBuf {
     drive.with_extension("parked")
 }
 
+/// Drop the parked iPod so the next start boots it from the OS entry (a restart).
+pub fn forget_parked(drive: &Path) {
+    let _ = std::fs::remove_file(park_path(drive));
+}
+
 /// The PMU's real-time clock from the host's local time.
 fn seed_clock(m: &mut Machine) {
     use chrono::{Datelike, Local, Timelike};
