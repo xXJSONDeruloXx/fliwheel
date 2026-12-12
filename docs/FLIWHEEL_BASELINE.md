@@ -49,8 +49,11 @@ capture, DMA overlays, and the per-game investigation history.
 From `ipod-emulator`, the useful future references are the clean ARMv4T and
 RetailOS models, the firmware filesystem/loader work, the co-processor transport
 measurements, and the distinction between measured hardware behavior and
-documented bypasses. Its full-firmware path is not merged into this baseline;
-it is a separate oracle/reference until an integration boundary is justified.
+documented bypasses. Its machine (`arm7tdmi` and `ipod-machine`, commit
+`561457307a90622fa24224b55b8325ec5450382c`) is vendored in `vendor/ipod-emulator`
+for the optional firmware mode (`runtime/src/firmware.rs`): Apple's RetailOS 1.3
+on an emulated 5.5G, beside the games and separate from the HLE runtime that
+plays them. The games themselves still run on fliwheel's own engine.
 
 From `ipod-games` and the DRM/USB repositories, the useful boundaries are that
 the current runner consumes decrypted EAPP bundles, while encrypted `.ipg`
