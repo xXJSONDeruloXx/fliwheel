@@ -219,8 +219,17 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
             let touch = system.wheel_touch();
             let controls = system.take_controls();
             let _ = tx.send(Ok((title, render, audio, controls, touch)));
+            // The game's frame rate, once a second, for the page's optional readout.
+            let mut fps_at = (Instant::now(), system.frame_count());
             while !stop_game.load(Ordering::SeqCst) {
                 let t = Instant::now();
+                let since = fps_at.0.elapsed();
+                if since >= Duration::from_secs(1) {
+                    let frames = system.frame_count();
+                    let fps = (frames - fps_at.1) as f64 / since.as_secs_f64();
+                    push_event(&shared_game, json!({"a": "fps", "v": (fps * 10.0).round() / 10.0}));
+                    fps_at = (Instant::now(), frames);
+                }
                 if let Err(e) = system.run_cycles(100_000) {
                     error!("game stopped: {:?}", e);
                     break;

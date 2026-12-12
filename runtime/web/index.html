@@ -27,6 +27,9 @@
     border-radius: 3%; padding: 2.2%; box-shadow: 0 1px 0 rgba(255,255,255,.6), 0 0 0 1px rgba(0,0,0,.4) inset; }
   /* The game's 320x240 screen at exactly 4:3; the bezel wraps around it. */
   #screen { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 1.5%; background: #000; }
+  #fps { position: absolute; left: 1.5%; bottom: 1.5%; padding: 1px 5px; border-radius: 4px; font: 600 11px/1.3 system-ui, sans-serif;
+    color: #fff; background: rgba(0,0,0,.55); pointer-events: none; z-index: 2; }
+  #fps[hidden] { display: none; }
   canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
   #glare { position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(155deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 42%); }
@@ -146,6 +149,7 @@
   <button id="p-housing">Housing: White</button>
   <button id="p-buttons">Buttons on the device: Shown</button>
   <button id="p-haptics">Haptics: On</button>
+  <button id="p-fps">Frame rate: Hidden</button>
   <button id="p-restart">Restart game</button>
   <button id="p-quit">Quit to library</button>
 </div></div>
@@ -154,6 +158,7 @@
   <div id="ipod">
     <div id="bezel"><div id="screen">
       <canvas id="cv" width="320" height="240"></canvas>
+      <div id="fps" hidden></div>
       <div id="menu">
         <div id="bar"><span class="lock">▶</span><span id="bartitle">Games</span><span class="batt"></span></div>
         <div id="split">
@@ -243,6 +248,8 @@ function applyPrefs() {
   document.body.classList.toggle("nobuttons", settings.show_buttons === false);
   $("p-buttons").textContent = "Buttons on the device: " + (settings.show_buttons === false ? "Hidden" : "Shown");
   $("p-haptics").textContent = "Haptics: " + (settings.haptics === false ? "Off" : "On");
+  $("p-fps").textContent = "Frame rate: " + (settings.show_fps ? "Shown" : "Hidden");
+  $("fps").hidden = !settings.show_fps || mode !== "game";
 }
 function savePref(patch) {
   Object.assign(settings, patch);
@@ -316,6 +323,7 @@ $("p-wheel").addEventListener("click", toggleWheelMode);
 $("p-housing").addEventListener("click", cycleHousing);
 $("p-buttons").addEventListener("click", () => savePref({ show_buttons: settings.show_buttons === false }));
 $("p-haptics").addEventListener("click", () => { savePref({ haptics: settings.haptics === false }); haptic("press"); });
+$("p-fps").addEventListener("click", () => { savePref({ show_fps: !settings.show_fps }); applyPrefs(); });
 $("p-restart").addEventListener("click", async () => { setPaused(false); await launch(true); });
 $("p-quit").addEventListener("click", () => exitGame());
 
@@ -376,6 +384,7 @@ function onAudio(m) {
   else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
   // The game quit to the iPod's menu through its own Exit: back to the library.
   else if (m.a === "exit") { if (mode === "game") exitGame(); }
+  else if (m.a === "fps") $("fps").textContent = m.v.toFixed(1) + " fps";
 }
 
 // ---------- menu ----------
@@ -403,7 +412,7 @@ async function loadGames() {
     return;
   }
   settings.housing = HOUSINGS.includes(localStorage.skin) ? localStorage.skin : (localStorage.skin === "b" ? "black" : "white");
-  for (const k of ["haptics", "show_buttons"]) { try { const v = localStorage["pref:" + k]; if (v !== undefined) settings[k] = JSON.parse(v); } catch (e) {} }
+  for (const k of ["haptics", "show_buttons", "show_fps"]) { try { const v = localStorage["pref:" + k]; if (v !== undefined) settings[k] = JSON.parse(v); } catch (e) {} }
   applyHousing(); applyPrefs();
   const rows = $("rows"); rows.innerHTML = "";
   games.forEach((g, i) => {
@@ -466,7 +475,7 @@ async function launch(restart) {
 function enterGame(g) {
   current = g;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 240);
-  mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode();
+  mode = "game"; $("menu").style.display = "none"; $("back").style.display = "block"; $("mode").style.display = "block"; showMode(); $("fps").textContent = ""; applyPrefs();
   if (APP) { $("back").textContent = "❚❚ Menu"; $("ptitle").textContent = g.title; }
   wake();
   if (APP && !WHEELONLY && NATIVE && settings.dual !== "off" && NATIVE.hasSecondDisplay()) {
@@ -478,7 +487,7 @@ function enterGame(g) {
 }
 async function exitGame() {
   mode = "menu"; current = null;
-  $("pause").classList.remove("on");
+  $("pause").classList.remove("on"); $("fps").hidden = true;
   $("back").style.display = "none"; $("mode").style.display = "none";
   onAudio({ a: "stop" });
   if (ws) { ws.onclose = null; ws.close(); ws = null; }

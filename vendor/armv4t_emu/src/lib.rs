@@ -256,6 +256,12 @@ impl Cpu {
         self.reg.set(mode.reg_bank(), reg, val)
     }
 
+    /// The program counter (not banked, so no mode lookup).
+    #[inline(always)]
+    pub fn pc(&self) -> u32 {
+        self.reg[reg::PC]
+    }
+
     /// Returns a register's value.
     #[inline]
     pub fn reg_get(&self, mode: Mode, reg: Reg) -> u32 {

@@ -234,7 +234,7 @@ status = { g5 = "playable", nano = "playable" }
 ["15010"]
 title = "Spore Origins"
 status = { g5 = "playable", nano = "playable" }
-note = "The nano build draws everything in software (about 12 million instructions a frame) and runs at 9 to 20 frames a second."
+note = "The nano build draws everything in software (about 12 million instructions a frame) and runs its pixel loops natively (checked against the interpreter with FLIWHEEL_HLE_CHECK=1): 18 to 28 frames a second on a desktop."
 
 ["12104"]
 title = "Peggle 1.1"

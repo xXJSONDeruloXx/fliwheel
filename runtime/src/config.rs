@@ -31,6 +31,8 @@ pub struct Settings {
     pub haptics: bool,
     /// The Menu, Wheel-mode and Housing buttons on the device body.
     pub show_buttons: bool,
+    /// The game's frame rate in a corner of the screen.
+    pub show_fps: bool,
     /// Keyboard bindings: wheel input name -> `KeyboardEvent.key` values.
     pub keys: HashMap<String, Vec<String>>,
     /// Wheel turn per gamepad shoulder press or keyboard turn key.
@@ -48,6 +50,7 @@ impl Default for Settings {
             dual: "auto".into(),
             haptics: true,
             show_buttons: true,
+            show_fps: false,
             keys: default_keys(),
             turn_step: 2.0,
             games: HashMap::new(),

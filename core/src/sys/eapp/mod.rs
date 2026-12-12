@@ -17,6 +17,7 @@ mod control;
 mod fairplay;
 mod gl_decode;
 mod gl_trace;
+mod hle_blit;
 mod live_gl;
 mod rasterizer;
 mod music;
@@ -921,6 +922,14 @@ pub struct Eapp {
     /// The frame of the last file call, and the frame the game first asked to quit.
     /// The game reported that it quit (app state 6).
     guest_quit: bool,
+    /// Per native loop (`hle_blit::Loop`): None until first reached, then
+    /// whether its code matched.
+    hle_ok: [Option<bool>; 2],
+    /// `FLIWHEEL_HLE_CHECK`: compare each native loop with the interpreter.
+    hle_check: bool,
+    /// In check mode, the native outcome of the loop the interpreter is in.
+    hle_pending: Option<(hle_blit::Loop, hle_blit::Outcome)>,
+    hle_checked: (u64, u64),
     /// Directory entries from most recent AsyncFileIO:7 directory enumeration.
     /// Stored so the game can query pack names via subsequent calls.
     async_dir_entries: Vec<String>,
@@ -1342,6 +1351,10 @@ impl Eapp {
             live_touch: Arc::new(Mutex::new(None)),
             last_frame_result: 0,
             guest_quit: false,
+            hle_ok: [None; 2],
+            hle_check: env_os("FLIWHEEL_HLE_CHECK").is_some(),
+            hle_pending: None,
+            hle_checked: (0, 0),
             async_dir_entries: Vec::new(),
             gl_trace_frames: None,
             gl_capture: None,
@@ -1451,6 +1464,11 @@ impl Eapp {
     /// once it has saved and torn down. Seen in EA (Tetris, Sudoku, Spore), PopCap
     /// (Peggle, Bejeweled), Mini Golf, Texas Hold'em, Chess and Sonic, 5G and nano.
     /// The emulator stops calling the game at 6, as the iPod does.
+    /// Frames the game has finished since it started.
+    pub fn frame_count(&self) -> u64 {
+        self.frame_counter
+    }
+
     pub fn guest_finished(&self) -> bool {
         self.guest_quit
     }
@@ -2215,7 +2233,10 @@ impl Eapp {
     /// per-PC hooks, then the CPU.
     #[inline(always)]
     fn step_guest(&mut self) -> FatalMemResult<()> {
-        let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+        let pc = self.cpu.pc();
+        if self.hle_check {
+            self.hle_check_exit(pc);
+        }
         self.record_pc(pc);
         // Surface the current PC to the bus so write-watchpoint hits can be
         // tagged with the writer's PC. Set before `cpu.step`, which may emit
@@ -2269,6 +2290,39 @@ impl Eapp {
         self.finish_step(pc, fault)
     }
 
+    /// Whether `lp` may run natively here (its code checked once).
+    fn hle_loop_enabled(&mut self, lp: hle_blit::Loop) -> bool {
+        if let Some(ok) = self.hle_ok[lp.index()] {
+            return ok;
+        }
+        let ok = env_os("FLIWHEEL_NO_HLE").is_none() && self.loop_code_matches(lp);
+        self.hle_ok[lp.index()] = Some(ok);
+        info!(target: "EAPP", "{:?} pixel loop: native={}", lp, ok);
+        ok
+    }
+
+    /// Check mode: when the interpreter leaves a loop, compare with the
+    /// native run.
+    #[inline(never)]
+    fn hle_check_exit(&mut self, pc: u32) {
+        let Some((lp, _)) = self.hle_pending.as_ref() else { return };
+        if pc != lp.exit() {
+            return;
+        }
+        let (lp, out) = self.hle_pending.take().unwrap();
+        match self.hle_matches(&out) {
+            Ok(()) => self.hle_checked.0 += 1,
+            Err(e) => {
+                self.hle_checked.1 += 1;
+                warn!(target: "EAPP", "{:?} pixel loop differs from the interpreter: {}", lp, e);
+            }
+        }
+        let (ok, bad) = self.hle_checked;
+        if (ok + bad) % 5000 == 0 {
+            info!(target: "EAPP", "native pixel loops checked: {} match, {} differ", ok, bad);
+        }
+    }
+
     /// After an instruction that ran a semihosting SWI or faulted.
     #[inline(never)]
     fn finish_step(
@@ -2307,13 +2361,29 @@ impl Eapp {
         let limit = budget.min(to_hang).min(to_poll);
         let mut n = 0u64;
         while n < limit {
-            let pc = self.cpu.reg_get(self.cpu.mode(), reg::PC);
+            let pc = self.cpu.pc();
             if pc == BOOTSTRAP_RETURN_PC
                 || pc == GUEST_CALLBACK_RETURN_PC
                 || pc == 0
                 || pc.wrapping_sub(TRAMPOLINE_BASE) < self.trampoline_span
             {
                 break;
+            }
+            if let Some(lp) = hle_blit::Loop::at(pc) {
+                if self.hle_loop_enabled(lp) {
+                    if !self.hle_check {
+                        if let Some((steps, _)) = self.hle_loop(lp, false) {
+                            self.record_pc(pc);
+                            n += steps;
+                            continue;
+                        }
+                    } else if self.hle_pending.is_none() {
+                        self.hle_pending = self.hle_loop(lp, true).map(|(_, out)| (lp, out));
+                    }
+                }
+            }
+            if self.hle_check {
+                self.hle_check_exit(pc);
             }
             self.record_pc(pc);
             n += 1;
