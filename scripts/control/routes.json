@@ -25,6 +25,7 @@
   "18000": {"p1": {"confirm": ["wheel -3 4", "wait 20", "press action 3", "wait 40"]}},
   "22018": {"p1": {"confirm": ["wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "press action 3", "wait 40"]}},
   "22000": {"confirm": [], "p1": {"confirm": ["press action 3", "wait 40", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "press action 3", "wait 40"]}},
+  "22010": {"boot": 600, "confirm": ["wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "wheel -3 2", "wait 20", "press action 3", "wait 60"]},
   "1C300": {"steps": ["wait 450", "snap", "wheel -3 8", "wait 20",
     "press action 3", "wait 40", "press action 3", "wait 50", "snap",
     "press action 3", "wait 40", "press action 3", "wait 50", "snap",
