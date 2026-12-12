@@ -40,6 +40,8 @@ IDLE = 0
 # The key tapped every 1500 idle frames: Left keeps a game awake without steering it; Action
 # also launches a waiting ball or dismisses a dialog, so a game runs on to its loss.
 TAP = 'left'
+# Tap once per this many 300-frame idle steps (5 = every 1500 frames).
+TAP_EVERY = 5
 
 
 def models(gid):
@@ -101,7 +103,7 @@ def run(job):
     # Games quit by themselves after 3 minutes (5400 frames) with no input, so a short Left
     # tap every 1500 frames keeps them running without steering the play.
     for i in range(IDLE // 300):
-        steps += ['wait 300', 'snap'] + (['press %s %d' % (TAP, 1 if TAP == 'left' else 3)] if i % 5 == 4 else [])
+        steps += ['wait 300', 'snap'] + (['press %s %d' % (TAP, 1 if TAP == 'left' else 3)] if i % TAP_EVERY == TAP_EVERY - 1 else [])
     env = dict(os.environ, FLIWHEEL_SAVE_ROOT=os.path.join(out, '_saves'))
     # Info level for EAPP, so a game that quits by its own Exit says so in the log.
     env.setdefault('RUST_LOG', 'EAPP=info')
@@ -195,6 +197,9 @@ def main():
         elif a[0] == '--tap':
             global TAP
             TAP = a[1]
+        elif a[0] == '--tap-every':
+            global TAP_EVERY
+            TAP_EVERY = max(1, int(a[1]))
         a = a[2:]
     todo = [b for b in bundles(lib) if (not only or b[0] in only) and (not PLATFORM or PLATFORM in models(b[0]))]
     os.makedirs(out, exist_ok=True)
