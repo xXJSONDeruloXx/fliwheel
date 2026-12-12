@@ -172,6 +172,10 @@ pub fn build(drive: &Path) -> Result<Booted, String> {
     let _ = std::fs::remove_file(&parked);
     if resumed {
         info!("firmware: resumed the parked iPod");
+        // A retune is this session's judgement of the host, not part of the iPod.
+        if m.instr_per_usec != ipod_machine::CLOCK {
+            m.set_clock(ipod_machine::CLOCK);
+        }
     }
     seed_clock(&mut m);
     Ok(Booted { machine: m, resumed })
@@ -368,6 +372,8 @@ pub struct Link {
     pub done: AtomicBool,
     /// Simulated microseconds per wall second over the last second, times 100 (100 = real time).
     pub speed: AtomicU64,
+    /// The iPod's clock in force, in MHz (75 is the part's own; lower after a retune).
+    pub clock: AtomicU64,
     pub error: Mutex<Option<String>>,
     touch: Mutex<Finger>,
 }
@@ -387,6 +393,7 @@ impl Link {
             paused: AtomicBool::new(false),
             done: AtomicBool::new(false),
             speed: AtomicU64::new(0),
+            clock: AtomicU64::new(ipod_machine::CLOCK as u64),
             error: Mutex::new(None),
             touch: Mutex::new(Finger::default()),
         })
@@ -514,6 +521,8 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
     let mut sim0 = m.mem.usec;
     let mut win = (Instant::now(), m.steps(), m.mem.usec);
     let mut retuned = false;
+    let started = Instant::now();
+    link.clock.store(m.instr_per_usec as u64, Ordering::Relaxed);
     let mut slow_windows = 0;
     let mut slow_steps: Vec<usize> = Vec::new();
     while !link.quit.load(Ordering::Relaxed) {
@@ -558,7 +567,10 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
             let sim = m.mem.usec.wrapping_sub(win.2) as f64;
             let pct = (sim / 1e6 / el * 100.0) as u64;
             link.speed.store(pct, Ordering::Relaxed);
-            if pct < 85 {
+            // A cold boot is busy for its first half minute or so (the Duo boots at about 20 %
+            // of real time and then holds 100 % in the menus), so it says nothing about the host.
+            let booting = !booted.resumed && started.elapsed() < Duration::from_secs(60);
+            if pct < 85 && !booting {
                 slow_windows += 1;
                 slow_steps.push(ipod_machine::pace::sustainable(m.steps() - win.1, el).unwrap_or(1));
             } else {
@@ -570,6 +582,7 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
                 let c = slow_steps[slow_steps.len() / 2].clamp(1, ipod_machine::CLOCK);
                 log::info!("firmware: host sustains {c} steps/us; retuning from {}", m.instr_per_usec);
                 m.set_clock(c);
+                link.clock.store(c as u64, Ordering::Relaxed);
                 gap = ipod_machine::pace::wheel_click_gap(c);
                 retuned = true;
             }

@@ -506,7 +506,7 @@ function onAudio(m) {
   else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
   // The game quit to the iPod's menu through its own Exit: back to the library.
   else if (m.a === "exit") { if (mode === "game") exitGame(); }
-  else if (m.a === "fps") $("fps").textContent = m.v.toFixed(1) + " fps";
+  else if (m.a === "fps") $("fps").textContent = m.t || (m.v.toFixed(1) + " fps");
   // Rewinding (from this page or the wheel's screen): show what's left, and keep the
   // music still until the steps stop coming.
   else if (m.a === "rw") {

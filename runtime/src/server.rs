@@ -145,7 +145,8 @@ fn start_firmware(shared: &Arc<Shared>, cold: bool) -> Result<String, String> {
             if speed_at.elapsed() >= Duration::from_secs(1) {
                 speed_at = Instant::now();
                 let pct = link.speed.load(Ordering::Relaxed);
-                push_event(&shared2, json!({"a": "fps", "v": (pct as f64 * 0.3).round()}));
+                let mhz = link.clock.load(Ordering::Relaxed);
+                push_event(&shared2, json!({"a": "fps", "v": pct as f64 * 0.3, "t": format!("{pct}% · {mhz} MHz")}));
             }
             thread::sleep(Duration::from_millis(16));
         }
