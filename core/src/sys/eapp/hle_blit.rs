@@ -27,6 +27,8 @@ pub(super) enum Loop {
     Fill,
     /// The bilinear-filtered coverage mask over a solid colour, 0x1808bc30..0x1808bd80.
     Mask,
+    /// The bilinear-filtered, alpha-masked texture blit, 0x18099b60..0x18099fb0.
+    Tex2,
 }
 
 pub(super) const SPAN_PC: u32 = 0x1809_daf4;
@@ -37,6 +39,8 @@ pub(super) const FILL_PC: u32 = 0x1809_b7d8;
 const FILL_EXIT: u32 = 0x1809_b864;
 pub(super) const MASK_PC: u32 = 0x1808_bc30;
 const MASK_EXIT: u32 = 0x1808_bd80;
+pub(super) const TEX2_PC: u32 = 0x1809_9b60;
+const TEX2_EXIT: u32 = 0x1809_9fb0;
 
 const SPAN_CODE: [u32; 64] = [
     0xe1a00fcc, 0xe08c0820, 0xe1a00840, 0xe59d6010, 0xe1000e8b, 0xe0868080,
@@ -127,6 +131,55 @@ const MASK_CODE: [u32; 84] = [
     0xe2588001, 0xe0811004, 0xe59d4000, 0xe2800002, 0xe0833004, 0x1affffab,
 ];
 
+const TEX2_CODE: [u32; 276] = [
+    0xe1b0c845, 0xe59d2060, 0xe3a00000, 0x43a00001, 0x43a0c000, 0xe15c0002,
+    0xa59d0018, 0xe59d905c, 0xa240c001, 0xa3a00001, 0xe1b02844, 0xe3a03000,
+    0x43a03001, 0x43a02000, 0xe1520009, 0xa59d901c, 0xa3a03001, 0xa2492001,
+    0xe59d901c, 0xe3530000, 0xe102298c, 0xe086b082, 0xe282c001, 0xe0822009,
+    0xe0869082, 0xe2822001, 0xe0862082, 0xe086a08c, 0x11a0a00b, 0x11a02009,
+    0xe3500000, 0x11a0900b, 0xe5d9c001, 0xe5da0001, 0xe5db3001, 0xe58dc008,
+    0x11a0200a, 0xe5d2c001, 0xe58dc00c, 0xe040c003, 0xe1a00804, 0xe1a00820,
+    0xe00c0c90, 0xe08ce803, 0xe59d300c, 0xe59dc008, 0xe043300c, 0xe0030390,
+    0xe083380c, 0xe1a0c823, 0xe1a03805, 0xe1a03823, 0xe04cc82e, 0xe02cec93,
+    0xe59de020, 0xe1a0c40c, 0xe1a0cc2c, 0xe1a0c40c, 0xe12c0eac, 0xe35c0000,
+    0x02811002, 0x0a0000cf, 0xe35c00fe, 0xaa000075, 0xe1d1e0b0, 0xe58de058,
+    0xe5dbb000, 0xe58db054, 0xe20bb0f8, 0xe58db050, 0xe5daa000, 0xe58da04c,
+    0xe20aa0f8, 0xe58da048, 0xe1a0a40a, 0xe58da000, 0xe5d99000, 0xe58d9044,
+    0xe20990f8, 0xe58d9040, 0xe5d22000, 0xe58d203c, 0xe20220f8, 0xe58d2038,
+    0xe1a02402, 0xe58d2004, 0xe59d2000, 0xe1a0b40b, 0xe042200b, 0xe0020290,
+    0xe1a0a409, 0xe082b80b, 0xe59d2004, 0xe20eeb3e, 0xe042200a, 0xe0020290,
+    0xe082280a, 0xe1a09822, 0xe049982b, 0xe022b993, 0xe3a09b3e, 0xe0092822,
+    0xe1a02402, 0xe12207e2, 0xe59da03c, 0xe2022b3e, 0xe1a02402, 0xe042240e,
+    0xe122ec82, 0xe59d904c, 0xe2022b3e, 0xe58d200c, 0xe59d2058, 0xe20aa0fc,
+    0xe202be7e, 0xe59d2054, 0xe1a0a18a, 0xe20990fc, 0xe1a0e189, 0xe20220fc,
+    0xe58da004, 0xe1a02182, 0xe04ea002, 0xe00a0a90, 0xe59d9044, 0xe08a2802,
+    0xe59da004, 0xe20990fc, 0xe1a09189, 0xe04aa009, 0xe00a0a90, 0xe08a9809,
+    0xe1a09829, 0xe0499822, 0xe0222993, 0xe3a09e7e, 0xe0092822, 0xe1a02402,
+    0xe12207a2, 0xe59da048, 0xe2022e7e, 0xe1a02402, 0xe042240b, 0xe122bc82,
+    0xe59db050, 0xe1a0e1aa, 0xe1a091ab, 0xe59db038, 0xe59da040, 0xe1a0b1ab,
+    0xe58db004, 0xe04eb009, 0xe00b0b90, 0xe1a0a1aa, 0xe08b9809, 0xe59db004,
+    0xe59de020, 0xe04bb00a, 0xe000009b, 0xe2022e7e, 0xe080080a, 0xe1a00820,
+    0xe0400829, 0xe0209093, 0xe58d2008, 0xe1a00580, 0xe1a00da0, 0xe1a00400,
+    0xe1200ee0, 0xe59d2058, 0xe1a00d80, 0xe1a009a0, 0xe202201f, 0xe0400402,
+    0xe1202c80, 0xe59d200c, 0xe59d3008, 0xe200001f, 0xe1822003, 0xe1820000,
+    0xe0c100b2, 0xea000057, 0xe5dbc000, 0xe5daa000, 0xe58da034, 0xe20aa0f8,
+    0xe58da030, 0xe1a0a40a, 0xe58da004, 0xe5d99000, 0xe58d902c, 0xe20990f8,
+    0xe58d9028, 0xe5d22000, 0xe58d2024, 0xe20220f8, 0xe1a0a402, 0xe1a0e00c,
+    0xe58da008, 0xe20cc0f8, 0xe59da004, 0xe1a0b00c, 0xe1a0c40c, 0xe04aa00c,
+    0xe00a0a90, 0xe1a09409, 0xe08ac80c, 0xe59da008, 0xe04aa009, 0xe00a0a90,
+    0xe08a9809, 0xe1a09829, 0xe049982c, 0xe02cc993, 0xe3a09b3e, 0xe009c82c,
+    0xe1a0c40c, 0xe12c07ec, 0xe59da024, 0xe20ccb3e, 0xe58dc00c, 0xe59d9034,
+    0xe20ec0fc, 0xe20aa0fc, 0xe1a0a18a, 0xe20990fc, 0xe1a0e189, 0xe58da008,
+    0xe1a0c18c, 0xe04ea00c, 0xe00a0a90, 0xe59d902c, 0xe08ac80c, 0xe59da008,
+    0xe20990fc, 0xe1a09189, 0xe04aa009, 0xe00a0a90, 0xe59de020, 0xe08a9809,
+    0xe1a09829, 0xe049982c, 0xe02cc993, 0xe3a09e7e, 0xe009c82c, 0xe1a091ab,
+    0xe59da030, 0xe59db028, 0xe069a1aa, 0xe1a0b1ab, 0xe06b21a2, 0xe00a0a90,
+    0xe0000092, 0xe08a9809, 0xe080080b, 0xe1a00820, 0xe0400829, 0xe0209093,
+    0xe1a0c40c, 0xe1a00580, 0xe1a00da0, 0xe1a00400, 0xe12c07ac, 0xe59d200c,
+    0xe1200ee0, 0xe20cce7e, 0xe182200c, 0xe200001f, 0xe1820000, 0xe0c100b2,
+    0xe59d0014, 0xe2588001, 0xe0844000, 0xe59d0010, 0xe0855000, 0x1afffeeb,
+];
+
 impl Loop {
     pub(super) fn at(pc: u32) -> Option<Loop> {
         match pc {
@@ -134,6 +187,7 @@ impl Loop {
             BILINEAR_PC => Some(Loop::Bilinear),
             FILL_PC => Some(Loop::Fill),
             MASK_PC => Some(Loop::Mask),
+            TEX2_PC => Some(Loop::Tex2),
             _ => None,
         }
     }
@@ -143,6 +197,7 @@ impl Loop {
             Loop::Bilinear => (BILINEAR_PC, &BILINEAR_CODE),
             Loop::Fill => (FILL_PC, &FILL_CODE),
             Loop::Mask => (MASK_PC, &MASK_CODE),
+            Loop::Tex2 => (TEX2_PC, &TEX2_CODE),
         }
     }
     pub(super) fn exit(self) -> u32 {
@@ -151,6 +206,7 @@ impl Loop {
             Loop::Bilinear => BILINEAR_EXIT,
             Loop::Fill => FILL_EXIT,
             Loop::Mask => MASK_EXIT,
+            Loop::Tex2 => TEX2_EXIT,
         }
     }
     pub(super) fn index(self) -> usize {
@@ -201,11 +257,13 @@ fn smlabb(rm: u32, rs: u32, rn: u32, q: &mut bool) -> u32 {
 #[derive(Clone)]
 struct State {
     r: [u32; 16],
-    stack: [u32; 24],
+    stack: [u32; STACK_WORDS],
     q: bool,
     nzcv: u32,
 }
 
+/// Words of the stack frame a loop may use (`sp .. sp + 4 * STACK_WORDS`).
+const STACK_WORDS: usize = 32;
 const SP: usize = 13;
 const LR: usize = 14;
 
@@ -267,7 +325,7 @@ impl Eapp {
         for (i, v) in r.iter_mut().enumerate() {
             *v = self.cpu.reg_get(mode, i as u8);
         }
-        let mut stack = [0u32; 24];
+        let mut stack = [0u32; STACK_WORDS];
         for (i, v) in stack.iter_mut().enumerate() {
             *v = self.bus.r32(r[SP].wrapping_add(i as u32 * 4)).ok()?;
         }
@@ -292,6 +350,7 @@ impl Eapp {
                 Loop::Bilinear => bilinear_pixel(self, &mut t),
                 Loop::Fill => fill_pixel(self, &mut t),
                 Loop::Mask => mask_pixel(self, &mut t),
+                Loop::Tex2 => tex2_pixel(self, &mut t),
             };
             let Some((cost, px)) = pixel else { break };
             if let Some((addr, v)) = px {
@@ -314,7 +373,7 @@ impl Eapp {
         }
         s.r[15] = if done { lp.exit() } else { lp.code().0 };
         // The stack words the loop changed.
-        for i in 0..24 {
+        for i in 0..STACK_WORDS {
             if s.stack[i] != stack0[i] {
                 let a = s.r[SP].wrapping_add(i as u32 * 4);
                 if dry {
@@ -624,6 +683,337 @@ fn mask_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> 
     r[4] = t.ld(0x0); // bd70
     r[0] = r[0].wrapping_add(2); // bd74
     r[3] = r[3].wrapping_add(r[4]); // bd78
+    t.r = r;
+    Some((cost, out))
+}
+
+const TEX2_SKIP: u64 = 60;
+const TEX2_BLEND: u64 = 185;
+const TEX2_OPAQUE: u64 = 162;
+
+/// One pass of the second bilinear texture loop (addresses on the right): a
+/// two-byte texel (an 8-bit level and an 8-bit alpha) at r6, filtered between
+/// four neighbours, tinted by r7 and sp+0x20, blended or stored.
+fn tex2_pixel(e: &mut Eapp, t: &mut State) -> Option<(u64, Option<(u32, u16)>)> {
+    let mut r = t.r;
+    const R0: usize = 0;
+    const R2: usize = 2;
+    const R3: usize = 3;
+    const IP: usize = 12;
+    const SB: usize = 9;
+    const SL: usize = 10;
+    const FP: usize = 11;
+    const LR: usize = 14;
+    let (r6, r7) = (r[6], r[7]);
+    let b8 = |e: &mut Eapp, a: u32| e.bus.r8(a).ok().map(|v| v as u32);
+    // b60 asrs ip, r5, #16
+    let c = (r[5] >> 15) & 1;
+    r[IP] = ((r[5] as i32) >> 16) as u32;
+    t.logic_flags(r[IP], c);
+    r[R2] = t.ld(0x60); // b64
+    r[R0] = 0; // b68
+    if t.n() {
+        r[R0] = 1; // b6c
+        r[IP] = 0; // b70
+    }
+    t.sub_flags(r[IP], r[R2]); // b74 cmp ip, r2
+    if t.ge() {
+        r[R0] = t.ld(0x18); // b78
+    }
+    r[SB] = t.ld(0x5c); // b7c
+    if t.ge() {
+        r[IP] = r[R0].wrapping_sub(1); // b80
+        r[R0] = 1; // b84
+    }
+    // b88 asrs r2, r4, #16
+    let c = (r[4] >> 15) & 1;
+    r[R2] = ((r[4] as i32) >> 16) as u32;
+    t.logic_flags(r[R2], c);
+    r[R3] = 0; // b8c
+    if t.n() {
+        r[R3] = 1; // b90
+        r[R2] = 0; // b94
+    }
+    t.sub_flags(r[R2], r[SB]); // b98 cmp r2, sb
+    if t.ge() {
+        r[SB] = t.ld(0x1c); // b9c
+        r[R3] = 1; // ba0
+        r[R2] = r[SB].wrapping_sub(1); // ba4
+    }
+    r[SB] = t.ld(0x1c); // ba8
+    t.sub_flags(r[R3], 0); // bac cmp r3, #0
+    r[R2] = smlabb(r[IP], r[SB], r[R2], &mut t.q); // bb0 smlabb r2, ip, sb, r2
+    r[FP] = r6.wrapping_add(r[R2] << 1); // bb4
+    r[IP] = r[R2].wrapping_add(1); // bb8
+    r[R2] = r[R2].wrapping_add(r[SB]); // bbc
+    r[SB] = r6.wrapping_add(r[R2] << 1); // bc0
+    r[R2] = r[R2].wrapping_add(1); // bc4
+    r[R2] = r6.wrapping_add(r[R2] << 1); // bc8
+    r[SL] = r6.wrapping_add(r[IP] << 1); // bcc
+    if !t.z() {
+        r[SL] = r[FP]; // bd0
+        r[R2] = r[SB]; // bd4
+    }
+    t.sub_flags(r[R0], 0); // bd8 cmp r0, #0
+    if !t.z() {
+        r[SB] = r[FP]; // bdc
+    }
+    r[IP] = b8(e, r[SB].wrapping_add(1))?; // be0
+    r[R0] = b8(e, r[SL].wrapping_add(1))?; // be4
+    r[R3] = b8(e, r[FP].wrapping_add(1))?; // be8
+    t.st(0x8, r[IP]); // bec
+    if !t.z() {
+        r[R2] = r[SL]; // bf0
+    }
+    r[IP] = b8(e, r[R2].wrapping_add(1))?; // bf4
+    t.st(0xc, r[IP]); // bf8
+    r[IP] = r[R0].wrapping_sub(r[R3]); // bfc
+    r[R0] = (r[4] << 16) >> 16; // c00..c04
+    r[IP] = r[R0].wrapping_mul(r[IP]); // c08
+    r[LR] = r[IP].wrapping_add(r[R3] << 16); // c0c
+    r[R3] = t.ld(0xc); // c10
+    r[IP] = t.ld(0x8); // c14
+    r[R3] = r[R3].wrapping_sub(r[IP]); // c18
+    r[R3] = r[R0].wrapping_mul(r[R3]); // c1c
+    r[R3] = r[R3].wrapping_add(r[IP] << 16); // c20
+    r[IP] = r[R3] >> 16; // c24
+    r[R3] = (r[5] << 16) >> 16; // c28..c2c
+    r[IP] = r[IP].wrapping_sub(r[LR] >> 16); // c30
+    r[IP] = r[R3].wrapping_mul(r[IP]).wrapping_add(r[LR]); // c34 mla ip, r3, ip, lr
+    r[LR] = t.ld(0x20); // c38
+    r[IP] <<= 8; // c3c
+    r[IP] >>= 24; // c40
+    r[IP] <<= 8; // c44
+    r[IP] = smulw(r[IP], r[LR], false); // c48 smulwb ip, ip, lr
+    t.sub_flags(r[IP], 0); // c4c
+    let mut out = None;
+    let cost;
+    if t.z() {
+        r[1] = r[1].wrapping_add(2); // c50 addeq
+        cost = TEX2_SKIP;
+    } else {
+        t.sub_flags(r[IP], 0xfe); // c58
+        if !t.ge() {
+            // 18099c60: blend with the destination.
+            r[LR] = e.bus.r16(r[1]).ok()? as u32; // c60
+            t.st(0x58, r[LR]); // c64
+            r[FP] = b8(e, r[FP])?; // c68
+            t.st(0x54, r[FP]); // c6c
+            r[FP] &= 0xf8; // c70
+            t.st(0x50, r[FP]); // c74
+            r[SL] = b8(e, r[SL])?; // c78
+            t.st(0x4c, r[SL]); // c7c
+            r[SL] &= 0xf8; // c80
+            t.st(0x48, r[SL]); // c84
+            r[SL] <<= 8; // c88
+            t.st(0x0, r[SL]); // c8c
+            r[SB] = b8(e, r[SB])?; // c90
+            t.st(0x44, r[SB]); // c94
+            r[SB] &= 0xf8; // c98
+            t.st(0x40, r[SB]); // c9c
+            r[R2] = b8(e, r[R2])?; // ca0
+            t.st(0x3c, r[R2]); // ca4
+            r[R2] &= 0xf8; // ca8
+            t.st(0x38, r[R2]); // cac
+            r[R2] <<= 8; // cb0
+            t.st(0x4, r[R2]); // cb4
+            r[R2] = t.ld(0x0); // cb8
+            r[FP] <<= 8; // cbc
+            r[R2] = r[R2].wrapping_sub(r[FP]); // cc0
+            r[R2] = r[R0].wrapping_mul(r[R2]); // cc4
+            r[SL] = r[SB] << 8; // cc8
+            r[FP] = r[R2].wrapping_add(r[FP] << 16); // ccc
+            r[R2] = t.ld(0x4); // cd0
+            r[LR] &= 0xf800; // cd4
+            r[R2] = r[R2].wrapping_sub(r[SL]); // cd8
+            r[R2] = r[R0].wrapping_mul(r[R2]); // cdc
+            r[R2] = r[R2].wrapping_add(r[SL] << 16); // ce0
+            r[SB] = r[R2] >> 16; // ce4
+            r[SB] = r[SB].wrapping_sub(r[FP] >> 16); // ce8
+            r[R2] = r[R3].wrapping_mul(r[SB]).wrapping_add(r[FP]); // cec mla r2, r3, sb, fp
+            r[SB] = 0xf800; // cf0
+            r[R2] = r[SB] & (r[R2] >> 16); // cf4
+            r[R2] <<= 8; // cf8
+            r[R2] = smulw(r[R2], r7, true); // cfc smulwt r2, r2, r7
+            r[SL] = t.ld(0x3c); // d00
+            r[R2] &= 0xf800; // d04
+            r[R2] <<= 8; // d08
+            r[R2] = r[R2].wrapping_sub(r[LR] << 8); // d0c
+            r[R2] = smlaw(r[R2], r[IP], false, r[LR], &mut t.q); // d10 smlawb r2, r2, ip, lr
+            r[SB] = t.ld(0x4c); // d14
+            r[R2] &= 0xf800; // d18
+            t.st(0xc, r[R2]); // d1c
+            r[R2] = t.ld(0x58); // d20
+            r[SL] &= 0xfc; // d24
+            r[FP] = r[R2] & 0x7e0; // d28
+            r[R2] = t.ld(0x54); // d2c
+            r[SL] <<= 3; // d30
+            r[SB] &= 0xfc; // d34
+            r[LR] = r[SB] << 3; // d38
+            r[R2] &= 0xfc; // d3c
+            t.st(0x4, r[SL]); // d40
+            r[R2] <<= 3; // d44
+            r[SL] = r[LR].wrapping_sub(r[R2]); // d48
+            r[SL] = r[R0].wrapping_mul(r[SL]); // d4c
+            r[SB] = t.ld(0x44); // d50
+            r[R2] = r[SL].wrapping_add(r[R2] << 16); // d54
+            r[SL] = t.ld(0x4); // d58
+            r[SB] &= 0xfc; // d5c
+            r[SB] <<= 3; // d60
+            r[SL] = r[SL].wrapping_sub(r[SB]); // d64
+            r[SL] = r[R0].wrapping_mul(r[SL]); // d68
+            r[SB] = r[SL].wrapping_add(r[SB] << 16); // d6c
+            r[SB] >>= 16; // d70
+            r[SB] = r[SB].wrapping_sub(r[R2] >> 16); // d74
+            r[R2] = r[R3].wrapping_mul(r[SB]).wrapping_add(r[R2]); // d78 mla r2, r3, sb, r2
+            r[SB] = 0x7e0; // d7c
+            r[R2] = r[SB] & (r[R2] >> 16); // d80
+            r[R2] <<= 8; // d84
+            r[R2] = smulw(r[R2], r7, false); // d88 smulwb r2, r2, r7
+            r[SL] = t.ld(0x48); // d8c
+            r[R2] &= 0x7e0; // d90
+            r[R2] <<= 8; // d94
+            r[R2] = r[R2].wrapping_sub(r[FP] << 8); // d98
+            r[R2] = smlaw(r[R2], r[IP], false, r[FP], &mut t.q); // d9c smlawb r2, r2, ip, fp
+            r[FP] = t.ld(0x50); // da0
+            r[LR] = r[SL] >> 3; // da4
+            r[SB] = r[FP] >> 3; // da8
+            r[FP] = t.ld(0x38); // dac
+            r[SL] = t.ld(0x40); // db0
+            r[FP] >>= 3; // db4
+            t.st(0x4, r[FP]); // db8
+            r[FP] = r[LR].wrapping_sub(r[SB]); // dbc
+            r[FP] = r[R0].wrapping_mul(r[FP]); // dc0
+            r[SL] >>= 3; // dc4
+            r[SB] = r[FP].wrapping_add(r[SB] << 16); // dc8
+            r[FP] = t.ld(0x4); // dcc
+            r[LR] = t.ld(0x20); // dd0
+            r[FP] = r[FP].wrapping_sub(r[SL]); // dd4
+            r[R0] = r[FP].wrapping_mul(r[R0]); // dd8
+            r[R2] &= 0x7e0; // ddc
+            r[R0] = r[R0].wrapping_add(r[SL] << 16); // de0
+            r[R0] >>= 16; // de4
+            r[R0] = r[R0].wrapping_sub(r[SB] >> 16); // de8
+            r[R0] = r[R3].wrapping_mul(r[R0]).wrapping_add(r[SB]); // dec mla r0, r3, r0, sb
+            t.st(0x8, r[R2]); // df0
+            r[R0] <<= 11; // df4
+            r[R0] >>= 27; // df8
+            r[R0] <<= 8; // dfc
+            r[R0] = smulw(r[R0], r[LR], true); // e00 smulwt r0, r0, lr
+            r[R2] = t.ld(0x58); // e04
+            r[R0] <<= 27; // e08
+            r[R0] >>= 19; // e0c
+            r[R2] &= 0x1f; // e10
+            r[R0] = r[R0].wrapping_sub(r[R2] << 8); // e14
+            r[R0] = smlaw(r[R0], r[IP], false, r[R2], &mut t.q); // e18 smlawb r0, r0, ip, r2
+            r[R2] = t.ld(0xc); // e1c
+            r[R3] = t.ld(0x8); // e20
+            r[R0] &= 0x1f; // e24
+            r[R2] |= r[R3]; // e28
+            r[R0] |= r[R2]; // e2c
+            out = Some((r[1], r[R0] as u16)); // e30 strh r0, [r1], #2
+            r[1] = r[1].wrapping_add(2);
+            cost = TEX2_BLEND;
+        } else {
+            // 18099e38: opaque.
+            r[IP] = b8(e, r[FP])?; // e38
+            r[SL] = b8(e, r[SL])?; // e3c
+            t.st(0x34, r[SL]); // e40
+            r[SL] &= 0xf8; // e44
+            t.st(0x30, r[SL]); // e48
+            r[SL] <<= 8; // e4c
+            t.st(0x4, r[SL]); // e50
+            r[SB] = b8(e, r[SB])?; // e54
+            t.st(0x2c, r[SB]); // e58
+            r[SB] &= 0xf8; // e5c
+            t.st(0x28, r[SB]); // e60
+            r[R2] = b8(e, r[R2])?; // e64
+            t.st(0x24, r[R2]); // e68
+            r[R2] &= 0xf8; // e6c
+            r[SL] = r[R2] << 8; // e70
+            r[LR] = r[IP]; // e74
+            t.st(0x8, r[SL]); // e78
+            r[IP] &= 0xf8; // e7c
+            r[SL] = t.ld(0x4); // e80
+            r[FP] = r[IP]; // e84
+            r[IP] <<= 8; // e88
+            r[SL] = r[SL].wrapping_sub(r[IP]); // e8c
+            r[SL] = r[R0].wrapping_mul(r[SL]); // e90
+            r[SB] <<= 8; // e94
+            r[IP] = r[SL].wrapping_add(r[IP] << 16); // e98
+            r[SL] = t.ld(0x8); // e9c
+            r[SL] = r[SL].wrapping_sub(r[SB]); // ea0
+            r[SL] = r[R0].wrapping_mul(r[SL]); // ea4
+            r[SB] = r[SL].wrapping_add(r[SB] << 16); // ea8
+            r[SB] >>= 16; // eac
+            r[SB] = r[SB].wrapping_sub(r[IP] >> 16); // eb0
+            r[IP] = r[R3].wrapping_mul(r[SB]).wrapping_add(r[IP]); // eb4 mla ip, r3, sb, ip
+            r[SB] = 0xf800; // eb8
+            r[IP] = r[SB] & (r[IP] >> 16); // ebc
+            r[IP] <<= 8; // ec0
+            r[IP] = smulw(r[IP], r7, true); // ec4 smulwt ip, ip, r7
+            r[SL] = t.ld(0x24); // ec8
+            r[IP] &= 0xf800; // ecc
+            t.st(0xc, r[IP]); // ed0
+            r[SB] = t.ld(0x34); // ed4
+            r[IP] = r[LR] & 0xfc; // ed8
+            r[SL] &= 0xfc; // edc
+            r[SL] <<= 3; // ee0
+            r[SB] &= 0xfc; // ee4
+            r[LR] = r[SB] << 3; // ee8
+            t.st(0x8, r[SL]); // eec
+            r[IP] <<= 3; // ef0
+            r[SL] = r[LR].wrapping_sub(r[IP]); // ef4
+            r[SL] = r[R0].wrapping_mul(r[SL]); // ef8
+            r[SB] = t.ld(0x2c); // efc
+            r[IP] = r[SL].wrapping_add(r[IP] << 16); // f00
+            r[SL] = t.ld(0x8); // f04
+            r[SB] &= 0xfc; // f08
+            r[SB] <<= 3; // f0c
+            r[SL] = r[SL].wrapping_sub(r[SB]); // f10
+            r[SL] = r[R0].wrapping_mul(r[SL]); // f14
+            r[LR] = t.ld(0x20); // f18
+            r[SB] = r[SL].wrapping_add(r[SB] << 16); // f1c
+            r[SB] >>= 16; // f20
+            r[SB] = r[SB].wrapping_sub(r[IP] >> 16); // f24
+            r[IP] = r[R3].wrapping_mul(r[SB]).wrapping_add(r[IP]); // f28
+            r[SB] = 0x7e0; // f2c
+            r[IP] = r[SB] & (r[IP] >> 16); // f30
+            r[SB] = r[FP] >> 3; // f34
+            r[SL] = t.ld(0x30); // f38
+            r[FP] = t.ld(0x28); // f3c
+            r[SL] = (r[SL] >> 3).wrapping_sub(r[SB]); // f40 rsb sl, sb, sl, lsr #3
+            r[FP] >>= 3; // f44
+            r[R2] = (r[R2] >> 3).wrapping_sub(r[FP]); // f48 rsb r2, fp, r2, lsr #3
+            r[SL] = r[R0].wrapping_mul(r[SL]); // f4c
+            r[R0] = r[R2].wrapping_mul(r[R0]); // f50
+            r[SB] = r[SL].wrapping_add(r[SB] << 16); // f54
+            r[R0] = r[R0].wrapping_add(r[FP] << 16); // f58
+            r[R0] >>= 16; // f5c
+            r[R0] = r[R0].wrapping_sub(r[SB] >> 16); // f60
+            r[R0] = r[R3].wrapping_mul(r[R0]).wrapping_add(r[SB]); // f64
+            r[IP] <<= 8; // f68
+            r[R0] <<= 11; // f6c
+            r[R0] >>= 27; // f70
+            r[R0] <<= 8; // f74
+            r[IP] = smulw(r[IP], r7, false); // f78 smulwb ip, ip, r7
+            r[R2] = t.ld(0xc); // f7c
+            r[R0] = smulw(r[R0], r[LR], true); // f80 smulwt r0, r0, lr
+            r[IP] &= 0x7e0; // f84
+            r[R2] |= r[IP]; // f88
+            r[R0] &= 0x1f; // f8c
+            r[R0] |= r[R2]; // f90
+            out = Some((r[1], r[R0] as u16)); // f94 strh r0, [r1], #2
+            r[1] = r[1].wrapping_add(2);
+            cost = TEX2_OPAQUE;
+        }
+    }
+    // f98..fac
+    r[R0] = t.ld(0x14);
+    r[8] = t.sub_flags(r[8], 1); // subs r8, r8, #1
+    r[4] = r[4].wrapping_add(r[R0]);
+    r[R0] = t.ld(0x10);
+    r[5] = r[5].wrapping_add(r[R0]);
     t.r = r;
     Some((cost, out))
 }

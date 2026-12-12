@@ -937,7 +937,7 @@ pub struct Eapp {
     guest_quit: bool,
     /// Per native loop (`hle_blit::Loop`): None until first reached, then
     /// whether its code matched.
-    hle_ok: [Option<bool>; 4],
+    hle_ok: [Option<bool>; 8],
     /// `FLIWHEEL_HLE_CHECK`: compare each native loop with the interpreter.
     hle_check: Kept<bool>,
     /// In check mode, the native outcome of the loop the interpreter is in.
@@ -1374,7 +1374,7 @@ impl Eapp {
             live_touch: Kept(Arc::new(Mutex::new(None))),
             last_frame_result: 0,
             guest_quit: false,
-            hle_ok: [None; 4],
+            hle_ok: [None; 8],
             hle_check: Kept(env_os("FLIWHEEL_HLE_CHECK").is_some()),
             hle_pending: Kept(None),
             hle_checked: (0, 0),
