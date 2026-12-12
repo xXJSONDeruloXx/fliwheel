@@ -112,6 +112,7 @@ body.android .desk { display: none; }
       <button class="chip" data-f="2">nano</button>
       <button class="icon" id="gear" title="Settings" aria-label="Settings">⚙</button>
     </header>
+    <div class="banner" id="updbanner" hidden><span id="updmsg"></span><button class="btn" id="updgo">Update</button></div>
     <div class="banner" id="keybanner" hidden><span id="keymsg"></span><button class="btn" id="keygo">Add keys</button></div>
     <div class="games" id="games"></div>
     <div class="empty" id="empty" hidden>
@@ -166,6 +167,12 @@ body.android .desk { display: none; }
     </div>
 
     <div class="card">
+      <h2>Software update</h2>
+      <div class="row"><span class="grow" id="updstate">fliwheel</span>
+        <button class="btn" id="updcheck">Check for updates</button></div>
+    </div>
+
+    <div class="card">
       <h2>iPod firmware</h2>
       <p class="mute">Apple's own iPod software (RetailOS 1.3) on an emulated iPod 5.5G, with its menus, Extras and built-in games. The first start downloads the firmware from Apple (6.5 MB) and checks it. The iPod picks up where you left it each time.</p>
       <div class="row"><label class="grow" for="firmware">Show iPod Firmware in the library</label><input type="checkbox" class="toggle" id="firmware"></div>
@@ -216,6 +223,41 @@ const NATIVE = window.FliwheelNative;
 const MODEL = { 1: "5G", 2: "nano" };
 let games = [], settings = {}, info = {}, sel = null, filter = "all", query = "", sheetId = null;
 
+// ---------- software update ----------
+// GitHub's latest release against this build: a banner when one is out, and the Settings card.
+let update = null;
+async function checkUpdate(quiet) {
+  $("updstate").textContent = "Checking…";
+  try { update = await (await fetch("/api/update" + (localStorage.updateAs ? "?as=" + localStorage.updateAs : ""))).json(); } catch (e) { update = { ok: false, error: String(e) }; }
+  const cur = update.current || "";
+  if (!update.ok) {
+    $("updstate").textContent = `fliwheel ${cur} · could not check (${update.error})`;
+  } else if (update.available) {
+    $("updstate").textContent = `fliwheel ${update.latest} is available (you have ${cur})`;
+    $("updmsg").textContent = `fliwheel ${update.latest} is available.`;
+    $("updbanner").hidden = false;
+    $("updcheck").textContent = "Update";
+  } else {
+    $("updstate").textContent = `fliwheel ${cur} is up to date`;
+    $("updcheck").textContent = "Check for updates";
+    if (!quiet) toast("fliwheel is up to date");
+  }
+}
+async function startUpdate() {
+  toast("Downloading the update…", 60000);
+  let r;
+  try { r = await (await fetch("/api/update", { method: "POST" })).json(); } catch (e) { r = { ok: false, error: String(e) }; }
+  if (!r.ok) { toast("Update failed: " + r.error, 5000); return; }
+  if (r.action === "android") {
+    if (NATIVE && NATIVE.installApk && NATIVE.installApk(r.path)) toast("Confirm the update in Android's installer", 5000);
+    else toast("Allow fliwheel to install updates, then tap Update again", 6000);
+  } else if (r.action === "installing") toast("Installing fliwheel " + r.version + "… it will reopen when done", 8000);
+  else toast("Opened the download page for fliwheel " + r.version, 5000);
+}
+window.__fwUpdateFailed = (msg) => toast(msg, 6000);
+$("updgo").addEventListener("click", startUpdate);
+$("updcheck").addEventListener("click", () => (update && update.available ? startUpdate() : checkUpdate(false)));
+setTimeout(() => checkUpdate(true), 1500);
 function toast(t, ms = 2600) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => el.style.display = "none", ms); }
 
 // ---------- views ----------

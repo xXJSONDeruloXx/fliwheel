@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Haptic ticks as the click wheel turns. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Installing fliwheel's own updates (Settings, Software Update). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

@@ -117,7 +117,68 @@ class MainActivity : TauriActivity() {
   }
 
   /** What the page can ask of the app. Called on a binder thread. */
+  /** The package installer reports back here: show its confirmation, or say how it ended. */
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    if (intent.action != INSTALL_ACTION) return
+    val status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)
+    if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+      @Suppress("DEPRECATION")
+      val confirm = intent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+      if (confirm != null) startActivity(confirm)
+    } else if (status != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+      val msg = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "status $status"
+      val js = org.json.JSONObject.quote("The update was not installed: $msg")
+      webView?.evaluateJavascript("window.__fwUpdateFailed&&window.__fwUpdateFailed($js)", null)
+    }
+  }
+
+  companion object {
+    const val INSTALL_ACTION = "io.github.fliwheel.INSTALL_UPDATE"
+  }
+
   inner class Native {
+    /**
+     * Install a downloaded fliwheel APK (Software Update): hands it to Android's package
+     * installer, which asks the player to confirm. The first time, Android asks to allow
+     * installs from fliwheel; returns false then, and the page says to try again.
+     */
+    @JavascriptInterface
+    fun installApk(path: String): Boolean {
+      val file = java.io.File(path)
+      if (!file.isFile) return false
+      if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+        runOnUiThread {
+          startActivity(
+            android.content.Intent(
+              android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+              android.net.Uri.parse("package:$packageName")
+            )
+          )
+        }
+        return false
+      }
+      val installer = packageManager.packageInstaller
+      val params = android.content.pm.PackageInstaller.SessionParams(
+        android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL
+      )
+      val id = installer.createSession(params)
+      installer.openSession(id).use { session ->
+        file.inputStream().use { input ->
+          session.openWrite("fliwheel.apk", 0, file.length()).use { out ->
+            input.copyTo(out)
+            session.fsync(out)
+          }
+        }
+        val back = android.content.Intent(this@MainActivity, MainActivity::class.java).setAction(INSTALL_ACTION)
+        val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+          (if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+        val pending = android.app.PendingIntent.getActivity(this@MainActivity, 0, back, flags)
+        session.commit(pending.intentSender)
+      }
+      return true
+    }
+
     @JavascriptInterface
     fun hasSecondDisplay(): Boolean = secondDisplay() != null
 

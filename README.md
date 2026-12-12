@@ -32,7 +32,13 @@ ships no games and no keys: you bring the copies you own.
 - **Playing:** an on-screen click wheel (drag to turn, tap its buttons), the
   keyboard (Enter select, Backspace menu, arrows, Q/E turn, Esc pause menu) or a
   controller (A select, B menu, D-pad, shoulders or the right stick turn the
-  wheel, Start pauses). Housings: white, black, or the screen alone.
+  wheel, Start pauses). Housings: the iPod's white and black, every iPod nano
+  colour from the first generation to the seventh, or the screen alone. The
+  pause menu and the device sleeping pause the game and its sound.
+- **Updates:** the app checks GitHub for a newer release and offers it in the
+  library (Settings → Software update) and the iPod menus (Settings → Software
+  Update). Android installs the new APK through its own installer; Windows runs
+  the new installer; macOS and Linux open the release page.
 - **iPod interface:** Settings → Interface → iPod swaps the library for an
   iPod's own menus, after the iPod nano's firmware, all driven by the click
   wheel (or the keyboard or a controller): Games with artwork and play counts

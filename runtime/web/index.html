@@ -299,6 +299,9 @@ function syncScreens() {
 window.__fwSync = (s) => {
   // The second screen's wheel, browsing the iPod menus shown here.
   if (s.nav) { if (mode !== "game") menuInput(s.nav, s.d); return; }
+  // The game screen paused or resumed (wheel side), and the wheel moving its pause menu.
+  if (s.paused !== undefined) { wheelPaused = !!s.paused; pauseTurnAcc = 0; return; }
+  if (s.pnav) { if (mode === "game" && paused()) { haptic("tick"); pauseNav(s.pnav); } return; }
   for (const k of ["housing", "haptics", "show_buttons"]) if (s[k] !== undefined && s[k] !== null) settings[k] = s[k];
   if (current && s.wheel) current.wheel = s.wheel;
   applyHousing(); applyPrefs(); if (current) showMode();
@@ -410,6 +413,8 @@ function setPaused(on) {
   showSlots(null);
   if (on) { pauseFocus = 0; focusPause(); releaseAll(); timeCtl("rw", false); timeCtl("ff", false); }
   if (on === was) return;
+  // The wheel on the other screen steers the pause menu while it is open.
+  if (document.body.classList.contains("dual") && NATIVE && NATIVE.toWheel) NATIVE.toWheel(JSON.stringify({ paused: on }));
   send({ pz: on ? 1 : 0 });
   if (on) {
     pauseHeldMusic = !music.paused;
@@ -717,12 +722,44 @@ function gameScreen(g) {
 function confirmScreen(title, label, act) {
   return { title, items: () => [{ label, act: async () => { await act(); ipod.back(); } }, { label: "Cancel", act: () => ipod.back() }] };
 }
+// Software Update: the first press checks GitHub; with a newer release out, the next press
+// downloads and installs it (Android's installer, the Windows installer, or the release page).
+let swUpdate = null, swBusy = false;
+function updateLabel() {
+  if (swBusy) return "…";
+  if (!swUpdate) return "";
+  if (!swUpdate.ok) return "Can't check";
+  return swUpdate.available ? swUpdate.latest + " ›" : "Up to date";
+}
+async function softwareUpdate() {
+  if (swBusy) return;
+  swBusy = true; ipod.refresh();
+  try {
+    if (!swUpdate || !swUpdate.available) {
+      swUpdate = await (await fetch("/api/update" + (localStorage.updateAs ? "?as=" + localStorage.updateAs : ""))).json();
+      if (swUpdate.ok && !swUpdate.available) toast("fliwheel " + swUpdate.current + " is up to date");
+      else if (swUpdate.available) toast("fliwheel " + swUpdate.latest + " is available: press again to install");
+      else toast("Couldn't check: " + swUpdate.error);
+    } else {
+      toast("Downloading fliwheel " + swUpdate.latest + "…");
+      const r = await (await fetch("/api/update", { method: "POST" })).json();
+      if (!r.ok) toast("Update failed: " + r.error);
+      else if (r.action === "android") toast(NATIVE && NATIVE.installApk && NATIVE.installApk(r.path)
+        ? "Confirm the update in Android's installer" : "Allow fliwheel to install updates, then try again");
+      else if (r.action === "installing") toast("Installing fliwheel " + r.version + "…");
+      else toast("Opened the download page");
+    }
+  } catch (e) { toast("Update failed: " + e); }
+  swBusy = false; ipod.refresh();
+}
+window.__fwUpdateFailed = (msg) => toast(msg);
 function settingsScreen() {
   const dual = NATIVE && NATIVE.hasSecondDisplay && NATIVE.hasSecondDisplay();
   return {
     title: "Settings",
     items: () => {
       const rows = [{ label: "About", go: aboutScreen }];
+      if (APP) rows.push({ label: "Software Update", value: () => updateLabel(), act: softwareUpdate });
       if (APP) rows.push({ label: "Interface", choices: { get: () => "ipod", set: (v) => {
         if (v === "library") { fetch("/api/settings", { method: "POST", body: JSON.stringify({ ui: "library" }) }).then(() => location.replace("/")); }
       }, list: [["ipod", "iPod"], ["library", "Library"]] } });
@@ -1116,7 +1153,22 @@ async function decodeNext() {
   decoding = false;
   if (pendingFrame) decodeNext();
 }
-function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+// The wheel on the other screen, while the game there is paused: its presses and turns move
+// through the pause menu instead of reaching the (stopped) game.
+let wheelPaused = false, pauseTurnAcc = 0;
+function send(o) {
+  if (WHEELONLY && wheelPaused && NATIVE && NATIVE.fromWheel) {
+    let nav = null;
+    if (o.k && o.d) nav = o.k === "left" ? "menu_up" : o.k === "right" ? "play" : o.k;
+    else if (o.w) {
+      pauseTurnAcc += o.w;
+      if (Math.abs(pauseTurnAcc) >= 4) { nav = pauseTurnAcc > 0 ? "turn_fwd" : "turn_back"; pauseTurnAcc = 0; }
+    }
+    if (nav) NATIVE.fromWheel(JSON.stringify({ pnav: nav }));
+    return;
+  }
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
+}
 
 // ---------- click wheel ----------
 const wheel = $("wheel"), center = $("center");
@@ -1402,7 +1454,7 @@ addEventListener("gamepadconnected", () => toast("Controller connected"));
 requestAnimationFrame(padLoop);
 addEventListener("message", (e) => {
   if (!e.data) return;
-  if (e.data.fliwheel === "pause") setPaused(true);
+  if (e.data.fliwheel === "pause") { if (mode === "game") setPaused(!paused()); }
   // Android's back button: open the pause menu, or close it; while the game is still
   // loading, give up and go back to the library.
   if (e.data.fliwheel === "back") { if (mode === "game") setPaused(!paused()); else if (APP) exitGame(); }

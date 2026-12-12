@@ -836,6 +836,31 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 let v = s.as_ref().map(|s| json!({"id": s.id, "p": s.platform, "title": s.title}));
                 json_reply(req, 200, json!({"session": v}));
             }
+            // Software updates: is a newer release out, and fetch and start it.
+            // `?as=1.0.0` checks as if this were that version (to try the update path).
+            (true, "/api/update") => {
+                let pretend = query.split('&').find_map(|kv| kv.strip_prefix("as=")).map(str::to_string);
+                json_reply(req, 200, crate::update::check(pretend.as_deref().unwrap_or(crate::VERSION)))
+            }
+            (false, "/api/update") => {
+                let dir = shared.opts.data_dir.join("updates");
+                match crate::update::download(&dir) {
+                    Ok((path, latest)) => match crate::update::install(&path, &latest.page) {
+                        Ok(action) => {
+                            json_reply(req, 200, json!({"ok": true, "action": action, "path": path.display().to_string(), "version": latest.version}));
+                            // The Windows installer replaces this app: get out of its way.
+                            if action == "installing" {
+                                thread::spawn(|| {
+                                    thread::sleep(Duration::from_millis(1500));
+                                    std::process::exit(0);
+                                });
+                            }
+                        }
+                        Err(e) => json_reply(req, 500, json!({"ok": false, "error": e})),
+                    },
+                    Err(e) => json_reply(req, 500, json!({"ok": false, "error": e})),
+                }
+            }
             (true, "/api/info") => {
                 let s = shared.settings.lock().unwrap().clone();
                 json_reply(
