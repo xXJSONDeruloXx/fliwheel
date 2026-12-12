@@ -124,10 +124,14 @@ wheel = "touch"
 ["20000"]
 title = "Bomberman"
 status = { g5 = "playable", nano = "playable" }
+# Steers by where the finger rests on the wheel; in Press mode the player cannot move.
+wheel = "touch"
 
 ["20002"]
 title = "Lode Runner"
 status = { g5 = "playable", nano = "playable" }
+# Steers and digs by where the finger rests on the wheel, like Bomberman.
+wheel = "touch"
 
 ["21000"]
 title = "Brain Challenge"
