@@ -1,9 +1,15 @@
 name: Release
 
-# Push a tag like v1.0.0 (or run it by hand) to build the desktop installers. They are
-# uploaded as this run's artifacts; the release itself, with the locally signed Android
-# APK (scripts/release/android.sh), is published from a maintainer's machine:
-#   gh run download <run> -D dist && gh release create v1.0.0 dist/*/* fliwheel.apk
+# Push a tag like v1.0.0 to build the desktop installers and the signed Android APK and
+# publish them as a GitHub release. The release notes come from docs/releases/<tag>.md; with
+# no such file the release is left as a draft, with GitHub's generated notes, to finish by hand.
+# Run by hand (workflow_dispatch), it only builds: the files are this run's artifacts.
+#
+# The APK is signed with the release keystore from the repository's secrets:
+#   ANDROID_KEYSTORE_BASE64    the .jks, base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD  its store and key password
+#   ANDROID_KEY_ALIAS          the key's alias
+# Locally, scripts/release/android.sh builds the same APK.
 on:
   push:
     tags: ["v*"]
@@ -63,3 +69,69 @@ jobs:
             ${{ matrix.bundle }}/deb/*.deb
             ${{ matrix.bundle }}/rpm/*.rpm
           if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.3.13750724
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK and NDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: app
+      - name: Build and sign the APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FLIWHEEL_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLIWHEEL_KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          export FLIWHEEL_KS="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE" | base64 -d > "$FLIWHEEL_KS"
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          mkdir -p dist
+          OUT="$PWD/dist/fliwheel-$version-android-arm64.apk" bash scripts/release/android.sh
+          rm -f "$FLIWHEEL_KS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fliwheel-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="docs/releases/$TAG.md"
+          if [ -f "$notes" ]; then
+            set -- --notes-file "$notes"
+          else
+            set -- --draft --generate-notes
+          fi
+          find dist -type f -print0 | xargs -0 gh release create "$TAG" --title "fliwheel ${TAG#v}" --verify-tag "$@"
