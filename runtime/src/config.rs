@@ -19,6 +19,8 @@ pub struct GameSettings {
 pub struct Settings {
     /// Folders scanned for game bundles and `.ipg` packages.
     pub folders: Vec<String>,
+    /// Folders of songs for games that play the iPod's music (musika, iQuiz).
+    pub music_folders: Vec<String>,
     pub setup_done: bool,
     /// Also serve the page to phones on the local network (applies at the next start).
     pub lan: bool,
@@ -58,6 +60,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             folders: Vec::new(),
+            music_folders: Vec::new(),
             setup_done: false,
             lan: false,
             housing: "white".into(),

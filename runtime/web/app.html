@@ -134,6 +134,15 @@ body.android .desk { display: none; }
       <div class="row"><button class="btn" id="folderpick">Choose a folder…</button><button class="btn" id="importbtn">Import files…</button><button class="btn" id="rescan">Rescan</button></div>
     </div>
 
+    <div class="card" id="music">
+      <h2>Music</h2>
+      <p class="mute">Games that play your iPod's music, such as musika and iQuiz, take their songs from these folders and the folders inside them: .m4a, .mp3, .aac and .wav files with their tags. Songs bought with copy protection (.m4p) can't play. Without a folder, a game plays only the songs it comes with.</p>
+      <div id="musicfolders"></div>
+      <div id="musicsuggest"></div>
+      <div class="row desk"><input type="text" id="musicpath" placeholder="Paste a folder path" class="grow" aria-label="Music folder path"><button class="btn" id="musicadd">Add</button></div>
+      <div class="row"><button class="btn" id="musicpick">Choose a folder…</button><span class="grow mute" id="musiccount"></span></div>
+    </div>
+
     <div class="card" id="keys">
       <h2>Keys for purchased games</h2>
       <p class="mute">Games bought from the iTunes Store are encrypted for the buyer's account. fliwheel ships no keys; add your own and those games unlock.</p>
@@ -451,6 +460,7 @@ async function drawSettings() {
     await api("/api/folders", { remove: b.dataset.rm }); settings = await api("/api/settings"); await loadGames(); drawSettings();
   });
   $("folderpick").hidden = !info.can_pick_folder;
+  drawMusic();
   $("housing").value = settings.housing || "white"; housingSwatch();
   $("dualrow").hidden = !(NATIVE && NATIVE.hasSecondDisplay());
   segOn("dual", settings.dual || "auto");
@@ -473,6 +483,48 @@ async function drawSettings() {
     ${k.locked.map((g) => `<div class="row"><span class="grow">${esc(g.title)}</span><span class="mute">${g.locked.map((p) => MODEL[p]).join(", ")}</span></div>`).join("")}
     <div class="row mute" style="font-size:12.5px;overflow-wrap:anywhere">${k.accounts} account and ${k.contents} game keys in ${esc(k.path)}</div>`;
 }
+// ---------- music folders ----------
+const lastPart = (f) => f.split(/[\\/]/).filter(Boolean).pop() || f;
+// Android shows the app its own folder freely; anywhere else in shared storage takes the
+// audio permission, which the app asks for and reports to __fwMusicAccess.
+const needsMusicAccess = (path) => info.os === "android" && NATIVE && NATIVE.hasMusicAccess
+  && !(info.extra_music_folders || []).includes(path) && !NATIVE.hasMusicAccess();
+let musicWaiting = null;
+window.__fwMusicAccess = (granted) => {
+  const path = musicWaiting; musicWaiting = null;
+  if (!path) return;
+  if (granted) addMusicFolder(path);
+  else toast("fliwheel needs permission to read your music. Allow Music and audio for fliwheel in Android's settings, then try again.", 6000);
+};
+async function addMusicFolder(path) {
+  if (!path) return false;
+  if (needsMusicAccess(path)) { musicWaiting = path; NATIVE.requestMusicAccess(); return false; }
+  const r = await api("/api/music-folders", { add: path });
+  if (!r.ok) { toast(r.error); return false; }
+  settings = await api("/api/settings");
+  const m = await api("/api/music");
+  toast(`Added ${lastPart(path)}: ${m.songs} songs in all`);
+  if (inSettings()) drawSettings();
+  return true;
+}
+async function drawMusic() {
+  const mine = settings.music_folders || [], fixed = info.extra_music_folders || [];
+  $("musicfolders").innerHTML = mine.map((f) => `<div class="row"><span class="grow">${esc(f)}</span><button class="btn" data-mrm="${esc(f)}">Remove</button></div>`).join("")
+    + fixed.map((f) => `<div class="row"><span class="grow">${esc(f)}</span><span class="mute">always used</span></div>`).join("");
+  $("musicfolders").querySelectorAll("[data-mrm]").forEach((b) => b.onclick = async () => {
+    await api("/api/music-folders", { remove: b.dataset.mrm }); settings = await api("/api/settings"); drawSettings();
+  });
+  const offer = (info.music_suggested || []).filter((f) => !mine.includes(f) && !fixed.includes(f));
+  $("musicsuggest").innerHTML = offer.map((f) => `<div class="row"><span class="grow mute">${esc(f)}</span><button class="btn" data-madd="${esc(f)}">Use this folder</button></div>`).join("");
+  $("musicsuggest").querySelectorAll("[data-madd]").forEach((b) => b.onclick = () => addMusicFolder(b.dataset.madd));
+  $("musicpick").hidden = !info.can_pick_folder;
+  const m = await api("/api/music");
+  const where = info.os === "android" && fixed.length ? ` · Or copy songs to ${fixed[0]} over USB.` : "";
+  $("musiccount").textContent = (m.songs ? `${m.songs} songs` : "No songs yet: games play their own") + where;
+}
+$("musicadd").onclick = async () => { if (await addMusicFolder($("musicpath").value.trim())) $("musicpath").value = ""; };
+$("musicpick").onclick = async () => { const r = await api("/api/pick-folder", {}); if (r.path) addMusicFolder(r.path); };
+
 $("folderadd").onclick = async () => { if (await addFolder($("folderpath").value.trim())) $("folderpath").value = ""; };
 $("folderpick").onclick = pickFolder;
 $("importbtn").onclick = () => chooseFiles("games");

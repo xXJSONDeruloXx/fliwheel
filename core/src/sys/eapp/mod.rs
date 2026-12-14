@@ -24,7 +24,7 @@ pub use control::encode_png;
 use state::{Kept, Shared};
 mod live_gl;
 mod rasterizer;
-mod music;
+pub mod music;
 mod nano;
 mod nano_gl;
 mod retail_gl;

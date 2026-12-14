@@ -29,6 +29,9 @@ ships no games and no keys: you bring the copies you own.
 - **Adding games:** point it at a folder of game bundles, a copy of an iPod's
   `Games_RO`, or `.ipg` files from iTunes Media, or import files. Keys for
   purchased copies go in Settings; a banner says when any game needs one.
+- **Music:** games that play your iPod's songs (musika, iQuiz) take them from
+  the music folders in Settings: `.m4a`, `.mp3`, `.aac` and `.wav`, with their
+  tags.
 - **Library:** one tap or click plays a game; tap 5G or nano on a card to play
   that version. The ⋯ on a card (or right-click, long-press, Y) sets its model,
   wheel mode (Press, or Touch for games that read the finger's position) and
@@ -225,11 +228,15 @@ scancode, so a scancode-less `keybd_event` is silently ignored).
 ## Music library
 
 Games that browse the iPod's music (musika, iQuiz) see a synthetic library
-built from the `.m4a`/`.aac`/`.mp4`/`.wav` files in `FLIWHEEL_MUSIC_DIR` (one
-or more folders, separated like `PATH`), or the title's own bundled songs when
-that is unset. Titles, artists, albums and genres come from the files' iTunes
-tags; the game's soundtrack streams and the songs it picks play through the
-desktop audio output. `FLIWHEEL_MUSIC_FORCE_MS=<ms>` reports every track as that
+built from the `.m4a`/`.mp3`/`.aac`/`.wav` files in the folders under
+Settings, Music, and the folders inside them, or the title's own bundled songs
+when there are none. Titles, artists, albums and genres come from the files'
+iTunes or ID3 tags, and video files are left out. On Android, songs copied over
+USB to the app's own `Android/data/io.github.fliwheel/files/music` folder are
+always used; adding the device's Music folder asks for permission to read audio
+files. Copy-protected `.m4p` purchases can't play. `FLIWHEEL_MUSIC_DIR` (one or
+more folders, separated like `PATH`) adds folders from the command line. The
+songs a game picks play through the page's audio. `FLIWHEEL_MUSIC_FORCE_MS=<ms>` reports every track as that
 long, so a game that plays a song to its end can be taken to its game-over or
 results screen in a short run (musika needs at least 51 seconds).
 

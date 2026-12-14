@@ -51,12 +51,29 @@ fn extra_folders(app: &tauri::App) -> Vec<PathBuf> {
     v
 }
 
+/// Music folders scanned besides those chosen in Settings: on Android the app's own folder
+/// in shared storage, where songs copied over USB need no permission.
+fn extra_music_folders(app: &tauri::App) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    #[cfg(target_os = "android")]
+    {
+        let dir = PathBuf::from("/storage/emulated/0")
+            .join(format!("Android/data/{}/files/music", app.config().identifier));
+        if std::fs::create_dir_all(&dir).is_ok() {
+            v.push(dir);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    v
+}
+
 #[cfg(desktop)]
 fn folder_picker(app: &tauri::App) -> Option<FolderPicker> {
     use tauri_plugin_dialog::DialogExt;
     let handle = app.handle().clone();
     Some(Arc::new(move || {
-        handle.dialog().file().set_title("Choose a folder of games").blocking_pick_folder().and_then(|p| p.into_path().ok())
+        handle.dialog().file().set_title("Choose a folder").blocking_pick_folder().and_then(|p| p.into_path().ok())
     }))
 }
 
@@ -82,6 +99,7 @@ pub fn run() {
                 bind: if lan { "0.0.0.0" } else { "127.0.0.1" }.into(),
                 http_port: if lan { 8080 } else { 0 },
                 extra_folders: extra_folders(app),
+                extra_music_folders: extra_music_folders(app),
                 app: true,
                 pick_folder: folder_picker(app),
             })?;

@@ -47,6 +47,9 @@ pub struct Options {
     /// Folders scanned besides the player's own (the Android app's games folder, a LAN
     /// server's `--library`).
     pub extra_folders: Vec<PathBuf>,
+    /// Music folders every game gets besides the player's own (the Android app's music
+    /// folder in shared storage).
+    pub extra_music_folders: Vec<PathBuf>,
     /// `/` shows the app's library (true) or the phone page (false).
     pub app: bool,
     pub pick_folder: Option<FolderPicker>,
@@ -174,9 +177,21 @@ pub struct Shared {
     stops: std::sync::atomic::AtomicU64,
     /// Held while a game starts.
     starting: Mutex<()>,
+    /// `FLIWHEEL_MUSIC_DIR` as fliwheel was started with it: kept beside the Settings
+    /// folders, since each game's own value is set from both.
+    music_env: Vec<PathBuf>,
 }
 
 impl Shared {
+    /// Every folder games take songs from: Settings, the app's own, then the environment's.
+    fn music_folders(&self) -> Vec<PathBuf> {
+        let s = self.settings.lock().unwrap();
+        let mut v: Vec<PathBuf> = s.music_folders.iter().map(PathBuf::from).collect();
+        v.extend(self.opts.extra_music_folders.iter().cloned());
+        v.extend(self.music_env.iter().cloned());
+        v
+    }
+
     fn imported_dir(&self) -> PathBuf {
         self.opts.data_dir.join("imported")
     }
@@ -303,6 +318,7 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
     let ctl_game = ctl.clone();
     let slots = states::slot_dir(&shared.opts.data_dir, &game.id, platform);
     let slots_game = slots.clone();
+    let music = std::env::join_paths(shared.music_folders()).ok().filter(|v| !v.is_empty());
     thread::Builder::new()
         .name(format!("game-{}", game.id))
         .stack_size(16 << 20)
@@ -315,6 +331,10 @@ fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String
             }
             for (k, v) in env {
                 std::env::set_var(k, v);
+            }
+            match &music {
+                Some(m) => std::env::set_var("FLIWHEEL_MUSIC_DIR", m),
+                None => std::env::remove_var("FLIWHEEL_MUSIC_DIR"),
             }
             let mut system = match Eapp::from_bundle_dir(&dir) {
                 Ok(s) => s,
@@ -874,6 +894,8 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                         "lan_url": shared.lan_url(), "lan_setting": s.lan,
                         "can_pick_folder": shared.opts.pick_folder.is_some(),
                         "suggested": library::suggested_folders().iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                        "extra_music_folders": shared.opts.extra_music_folders.iter().chain(shared.music_env.iter()).map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                        "music_suggested": library::suggested_music_folders().iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                     }),
                 )
             }
@@ -961,6 +983,37 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                         json_reply(req, 200, json!({"ok": true}))
                     }
                 }
+            }
+            (false, "/api/music-folders") => {
+                // {"add": path} or {"remove": path}; the next game started uses the change.
+                let v: Value = serde_json::from_str(&read_body(&mut req)).unwrap_or(Value::Null);
+                let mut err = None;
+                {
+                    let mut s = shared.settings.lock().unwrap();
+                    if let Some(add) = v.get("add").and_then(|x| x.as_str()) {
+                        let p = PathBuf::from(add.trim());
+                        if !p.is_dir() {
+                            err = Some(format!("{} is not a folder", add));
+                        } else if !s.music_folders.iter().any(|f| Path::new(f) == p) {
+                            s.music_folders.push(p.display().to_string());
+                        }
+                    }
+                    if let Some(rm) = v.get("remove").and_then(|x| x.as_str()) {
+                        s.music_folders.retain(|f| f != rm);
+                    }
+                }
+                match err {
+                    Some(e) => json_reply(req, 400, json!({"ok": false, "error": e})),
+                    None => {
+                        shared.save_settings();
+                        json_reply(req, 200, json!({"ok": true}))
+                    }
+                }
+            }
+            (true, "/api/music") => {
+                // How many songs the music folders hold (a walk of the folders, no tags read).
+                let n = fliwheel_core::sys::eapp::music::host_files(&shared.music_folders()).len();
+                json_reply(req, 200, json!({"songs": n}))
             }
             (false, "/api/pick-folder") => {
                 let picked = shared.opts.pick_folder.as_ref().and_then(|f| f());
@@ -1181,6 +1234,7 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
         audio: Mutex::new(HashMap::new()),
         stops: std::sync::atomic::AtomicU64::new(0),
         starting: Mutex::new(()),
+        music_env: std::env::var_os("FLIWHEEL_MUSIC_DIR").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default(),
     });
     shared.rescan();
     let s2 = shared.clone();

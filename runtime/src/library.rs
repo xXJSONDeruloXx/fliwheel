@@ -154,6 +154,43 @@ pub fn suggested_folders() -> Vec<PathBuf> {
     v
 }
 
+/// Folders that commonly hold the player's songs on this machine and exist.
+pub fn suggested_music_folders() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    #[cfg(target_os = "android")]
+    {
+        // Shared storage's Music folder, on the device and on each SD card.
+        let mut roots = vec![PathBuf::from("/storage/emulated/0")];
+        if let Ok(volumes) = std::fs::read_dir("/storage") {
+            for vol in volumes.flatten() {
+                let name = vol.file_name().to_string_lossy().to_string();
+                if name != "emulated" && name != "self" {
+                    roots.push(vol.path());
+                }
+            }
+        }
+        for r in roots {
+            let p = r.join("Music");
+            if p.is_dir() {
+                v.push(p);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+        if let Some(h) = home {
+            for rel in ["Music/iTunes/iTunes Media/Music", "Music/Music/Media.localized/Music", "Music/Music/Media/Music", "Music"] {
+                let p = rel.split('/').fold(h.clone(), |acc, part| acc.join(part));
+                if p.is_dir() {
+                    v.push(p);
+                }
+            }
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,6 +48,7 @@ fn main() {
         bind: if args.app { "127.0.0.1" } else { "0.0.0.0" }.into(),
         http_port: args.port,
         extra_folders: vec![args.library.clone()],
+        extra_music_folders: Vec::new(),
         app: args.app,
         pick_folder: None,
     })

@@ -154,6 +154,33 @@ class MainActivity : TauriActivity() {
 
   companion object {
     const val INSTALL_ACTION = "io.github.fliwheel.INSTALL_UPDATE"
+    const val MUSIC_REQUEST = 41
+  }
+
+  /** Reading songs in shared storage: audio files on Android 13 and later, storage before. */
+  private val musicPermission: String
+    get() = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
+    else android.Manifest.permission.READ_EXTERNAL_STORAGE
+
+  fun hasMusicPermission(): Boolean =
+    checkSelfPermission(musicPermission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+  /** Android's own answer to the request: tell the page. */
+  @Deprecated("Deprecated in Java")
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != MUSIC_REQUEST) return
+    val granted = hasMusicPermission()
+    if (!granted && !shouldShowRequestPermissionRationale(musicPermission)) {
+      // Turned down for good: only the app's settings page can allow it now.
+      startActivity(
+        android.content.Intent(
+          android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          android.net.Uri.parse("package:$packageName")
+        )
+      )
+    }
+    webView?.evaluateJavascript("window.__fwMusicAccess&&window.__fwMusicAccess($granted)", null)
   }
 
   inner class Native {
@@ -200,6 +227,22 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun hasSecondDisplay(): Boolean = secondDisplay() != null
+
+    /** Whether fliwheel may read songs in shared storage (the Music folder). */
+    @JavascriptInterface
+    fun hasMusicAccess(): Boolean = hasMusicPermission()
+
+    /** Ask for it; the answer reaches the page as `__fwMusicAccess(granted)`. */
+    @JavascriptInterface
+    fun requestMusicAccess() {
+      runOnUiThread {
+        if (hasMusicPermission()) {
+          webView?.evaluateJavascript("window.__fwMusicAccess&&window.__fwMusicAccess(true)", null)
+        } else {
+          requestPermissions(arrayOf(musicPermission), MUSIC_REQUEST)
+        }
+      }
+    }
 
     /** Show `url` (the wheel page) full screen on the second display. */
     @JavascriptInterface
