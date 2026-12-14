@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v1.0.0 to build the desktop installers and the signed Android APK and
+# Push a tag like v1.0.0 to build the desktop installers, the signed Android APK and the
+# unsigned iOS IPA (scripts/release/ios.sh) and
 # publish them as a GitHub release. The release notes come from docs/releases/<tag>.md; with
 # no such file the release is left as a draft, with GitHub's generated notes, to finish by hand.
 # Run by hand (workflow_dispatch), it only builds: the files are this run's artifacts.
@@ -112,9 +113,33 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+  # Unsigned: players install it with a sideloading tool, which signs it with their Apple ID.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: app
+      - name: Build the IPA
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          mkdir -p dist
+          OUT="$PWD/dist/fliwheel-$version-ios.ipa" bash scripts/release/ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fliwheel-ios
+          path: dist/*.ipa
+          if-no-files-found: error
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android]
+    needs: [desktop, android, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write

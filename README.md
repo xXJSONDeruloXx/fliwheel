@@ -10,7 +10,7 @@ executable, runs its ARM code, and stands in for the iPod's game runtime
 
 ## The app
 
-Download fliwheel for Windows, macOS, Linux or Android from the
+Download fliwheel for Windows, macOS, Linux, Android or iPhone from the
 [releases page](https://github.com/xXJSONDeruloXx/fliwheel/releases). fliwheel
 ships no games and no keys: you bring the copies you own.
 
@@ -45,7 +45,8 @@ ships no games and no keys: you bring the copies you own.
 - **Updates:** the app checks GitHub for a newer release and offers it in the
   library (Settings → Software update) and the iPod menus (Settings → Software
   Update). Android installs the new APK through its own installer; Windows runs
-  the new installer; macOS and Linux open the release page.
+  the new installer; macOS and Linux open the release page; on iPhone, install
+  the new `.ipa` the way you installed the first.
 - **iPod interface:** Settings → Interface → iPod swaps the library for an
   iPod's own menus, after the iPod nano's firmware, all driven by the click
   wheel (or the keyboard or a controller): Games with artwork and play counts
@@ -73,13 +74,18 @@ ships no games and no keys: you bring the copies you own.
   dual-screen handhelds the game shows on the top screen with the wheel on the
   bottom one. Copy games to
   `Android/data/io.github.fliwheel/files/games` or import them from the app.
+- **iPhone and iPad:** the `.ipa` is unsigned: install it with a sideloading
+  tool (AltStore, SideStore, Sideloadly), which signs it with your Apple ID.
+  Copy games to On My iPhone → fliwheel → Games in the Files app, and songs to
+  its Music folder, or import them from the app.
 - **Play on a phone:** Settings → Play on a phone serves the library to
   browsers on the same Wi-Fi.
 - macOS builds are not notarised: the first time, right-click fliwheel and
   choose Open.
 
 Build it yourself with `npm ci && npx tauri build` in `app/`
-(`scripts/release/android.sh` for the APK). The game database that sets each
+(`scripts/release/android.sh` for the APK, `scripts/release/ios.sh` on a Mac
+for the IPA). The game database that sets each
 title's defaults is [`runtime/games.toml`](runtime/games.toml).
 
 ## Games
@@ -234,7 +240,9 @@ when there are none. Titles, artists, albums and genres come from the files'
 iTunes or ID3 tags, and video files are left out. On Android, songs copied over
 USB to the app's own `Android/data/io.github.fliwheel/files/music` folder are
 always used; adding the device's Music folder asks for permission to read audio
-files. Copy-protected `.m4p` purchases can't play. `FLIWHEEL_MUSIC_DIR` (one or
+files. On iPhone, songs go in fliwheel's Music folder in the Files app (the
+Apple Music library itself is not readable as files). Copy-protected `.m4p`
+purchases can't play. `FLIWHEEL_MUSIC_DIR` (one or
 more folders, separated like `PATH`) adds folders from the command line. The
 songs a game picks play through the page's audio. `FLIWHEEL_MUSIC_FORCE_MS=<ms>` reports every track as that
 long, so a game that plays a song to its end can be taken to its game-over or
