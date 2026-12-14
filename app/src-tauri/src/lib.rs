@@ -109,7 +109,13 @@ fn folder_picker(_app: &tauri::App) -> Option<FolderPicker> {
 pub fn run() {
     #[cfg(target_os = "android")]
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("fliwheel"));
-    #[cfg(not(target_os = "android"))]
+    // iOS keeps no app's stderr: log to the system log (Console, `log stream`). FLIWHEEL_DEBUG
+    // adds each request the server answers.
+    #[cfg(target_os = "ios")]
+    let _ = oslog::OsLogger::new("io.github.fliwheel")
+        .level_filter(if std::env::var_os("FLIWHEEL_DEBUG").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Info })
+        .init();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("fliwheel_runtime=info")).try_init();
 
     tauri::Builder::default()

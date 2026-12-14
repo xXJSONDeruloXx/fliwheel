@@ -839,6 +839,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
         let path = path.to_string();
         let query = query.to_string();
         let get = *req.method() == tiny_http::Method::Get;
+        log::debug!("{} {}", req.method(), url);
         match (get, path.as_str()) {
             (true, "/") => {
                 let (name, built_in) = if shared.opts.app { ("app.html", APP_PAGE) } else { ("index.html", PLAY_PAGE) };

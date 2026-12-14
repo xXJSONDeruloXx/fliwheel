@@ -35,7 +35,7 @@ jobs:
           xcrun simctl install "$udid" fliwheel.app
           # Simulator apps are processes of this Mac: the app's server is on this loopback.
           launch() {
-            SIMCTL_CHILD_RUST_LOG=info xcrun simctl launch --terminate-running-process --stdout="$PWD/shots/$1.log" --stderr="$PWD/shots/$1.log" "$udid" io.github.fliwheel | tee launch.txt
+            SIMCTL_CHILD_FLIWHEEL_DEBUG=1 xcrun simctl launch --terminate-running-process "$udid" io.github.fliwheel | tee launch.txt
             pid=$(awk '{print $NF}' launch.txt)
             port=
             for i in $(seq 60); do
@@ -48,7 +48,6 @@ jobs:
           launch library
           sleep 10
           xcrun simctl io "$udid" screenshot shots/library.png
-          xcrun simctl spawn "$udid" log show --last 3m --predicate 'process == "fliwheel"' --style compact > shots/system.log || true
           curl -sf "http://127.0.0.1:$port/api/info" | tee shots/info.json
           echo
           curl -sf "http://127.0.0.1:$port/api/music"
@@ -59,9 +58,14 @@ jobs:
           # The iPod interface, after a restart.
           curl -sf -X POST "http://127.0.0.1:$port/api/settings" -d '{"ui":"ipod"}'
           launch ipod
-          sleep 12
-          xcrun simctl io "$udid" screenshot shots/ipod.png
+          for t in 3 8 20; do
+            sleep $(( t == 3 ? 3 : t == 8 ? 5 : 12 ))
+            xcrun simctl io "$udid" screenshot "shots/ipod-${t}s.png"
+          done
           curl -sf "http://127.0.0.1:$port/api/info" > /dev/null
+      - name: The app's log
+        if: always()
+        run: xcrun simctl spawn booted log show --last 10m --debug --info --predicate 'subsystem == "io.github.fliwheel" OR (process == "fliwheel" AND messageType >= 16)' --style compact | tee shots/app.log | tail -150
       - uses: actions/upload-artifact@v4
         if: always()
         with:
