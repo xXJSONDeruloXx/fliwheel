@@ -16,7 +16,7 @@ OUT=${OUT:-fliwheel.apk}
 ZIPALIGN="$BT/zipalign"; [ -x "$ZIPALIGN" ] || ZIPALIGN="$BT/zipalign.exe"
 APKSIGNER="$BT/apksigner"; [ -x "$APKSIGNER" ] || APKSIGNER="$BT/apksigner.bat"
 "$ZIPALIGN" -f -p 4 "$IN" aligned.apk
-"$APKSIGNER" sign --ks "$FLIWHEEL_KS" --ks-key-alias "${FLIWHEEL_KS_ALIAS:-fliwheel}"--ks-pass env:FLIWHEEL_KS_PASS --key-pass env:FLIWHEEL_KS_PASS --out "$OUT" aligned.apk
+"$APKSIGNER" sign --ks "$FLIWHEEL_KS" --ks-key-alias "${FLIWHEEL_KS_ALIAS:-fliwheel}" --ks-pass env:FLIWHEEL_KS_PASS --key-pass env:FLIWHEEL_KS_PASS --out "$OUT" aligned.apk
 rm -f aligned.apk
 "$APKSIGNER" verify "$OUT"
 echo "signed: $(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
