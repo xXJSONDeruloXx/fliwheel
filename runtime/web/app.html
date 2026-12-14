@@ -87,7 +87,7 @@ textarea { min-height: 84px; font-family: ui-monospace, Consolas, monospace; fon
 .listen { outline: 2px solid var(--acc); }
 .toggle { width: 24px; height: 24px; accent-color: var(--acc); }
 .settings-head { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 12px 0; }
-body.android .desk { display: none; }
+body.mobile .desk { display: none; }
 
 #player { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; z-index: 30; display: none; background: #000; }
 #player.on { display: block; }
@@ -260,7 +260,8 @@ async function startUpdate() {
   if (r.action === "android") {
     if (NATIVE && NATIVE.installApk && NATIVE.installApk(r.path)) toast("Confirm the update in Android's installer", 5000);
     else toast("Allow fliwheel to install updates, then tap Update again", 6000);
-  } else if (r.action === "installing") toast("Installing fliwheel " + r.version + "… it will reopen when done", 8000);
+  } else if (r.action === "sideload") toast("Install fliwheel " + r.version + "'s .ipa with the app you installed fliwheel with", 8000);
+  else if (r.action === "installing") toast("Installing fliwheel " + r.version + "… it will reopen when done", 8000);
   else toast("Opened the download page for fliwheel " + r.version, 5000);
 }
 window.__fwUpdateFailed = (msg) => toast(msg, 6000);
@@ -437,7 +438,7 @@ async function addFolder(path) {
   await loadGames(); toast(`Added ${path}: ${games.length} games`); if (inSettings()) drawSettings(); return true;
 }
 async function pickFolder() {
-  if (!info.can_pick_folder) { toast(info.os === "android" ? "Copy games into the folder shown below, or use Import files." : "Paste the folder's path."); return; }
+  if (!info.can_pick_folder) { toast(info.os === "android" || info.os === "ios" ? "Copy games into the folder shown below, or use Import files." : "Paste the folder's path."); return; }
   const r = await api("/api/pick-folder", {});
   if (r.path) addFolder(r.path);
 }
@@ -519,7 +520,8 @@ async function drawMusic() {
   $("musicsuggest").querySelectorAll("[data-madd]").forEach((b) => b.onclick = () => addMusicFolder(b.dataset.madd));
   $("musicpick").hidden = !info.can_pick_folder;
   const m = await api("/api/music");
-  const where = info.os === "android" && fixed.length ? ` · Or copy songs to ${fixed[0]} over USB.` : "";
+  const where = info.os === "ios" ? " · Copy songs to On My iPhone → fliwheel → Music in the Files app."
+    : info.os === "android" && fixed.length ? ` · Or copy songs to ${fixed[0]} over USB.` : "";
   $("musiccount").textContent = (m.songs ? `${m.songs} songs` : "No songs yet: games play their own") + where;
 }
 $("musicadd").onclick = async () => { if (await addMusicFolder($("musicpath").value.trim())) $("musicpath").value = ""; };
@@ -689,9 +691,10 @@ requestAnimationFrame(padLoop);
   // The iPod interface is a page of its own.
   if (settings.ui === "ipod") { location.replace("/play?ui=ipod"); return; }
   info = await api("/api/info");
-  // Android has no keyboard to bind or folder dialog: the wheel, the controller and imports cover it.
-  document.body.classList.toggle("android", info.os === "android");
-  $("e-hint").textContent = info.os === "android" && info.extra_folders && info.extra_folders.length
+  // Phones have no keyboard to bind or folder dialog: the wheel, the controller and imports cover it.
+  document.body.classList.toggle("mobile", info.os === "android" || info.os === "ios");
+  $("e-hint").textContent = info.os === "ios" ? "Or copy game folders to On My iPhone → fliwheel → Games in the Files app."
+    : info.os === "android" && info.extra_folders && info.extra_folders.length
     ? `Or copy game folders to ${info.extra_folders[0]} over USB.` : "";
   $("e-add").hidden = !info.can_pick_folder;
   await loadGames();

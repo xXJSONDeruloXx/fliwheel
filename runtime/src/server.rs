@@ -862,6 +862,12 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 let pretend = query.split('&').find_map(|kv| kv.strip_prefix("as=")).map(str::to_string);
                 json_reply(req, 200, crate::update::check(pretend.as_deref().unwrap_or(crate::VERSION)))
             }
+            // iOS apps cannot install apps: the player installs the new IPA with the app
+            // they sideloaded fliwheel with.
+            (false, "/api/update") if cfg!(target_os = "ios") => match crate::update::latest() {
+                Ok(l) => json_reply(req, 200, json!({"ok": true, "action": "sideload", "version": l.version})),
+                Err(e) => json_reply(req, 500, json!({"ok": false, "error": e})),
+            },
             (false, "/api/update") => {
                 let dir = shared.opts.data_dir.join("updates");
                 match crate::update::download(&dir) {

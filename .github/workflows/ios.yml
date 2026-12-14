@@ -1,0 +1,61 @@
+name: iOS simulator
+
+# Run by hand: build fliwheel for the iOS simulator, start it, check the app's server and
+# Documents folders, and keep screenshots of the library and the iPod interface.
+on:
+  workflow_dispatch:
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: app
+      - name: Build for the simulator
+        run: TARGET=aarch64-sim OUT="$PWD/fliwheel.app" bash scripts/release/ios.sh
+      - name: Info.plist
+        run: plutil -p fliwheel.app/Info.plist
+      - name: Start the app and look at it
+        run: |
+          set -x
+          mkdir -p shots
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" fliwheel.app
+          SIMCTL_CHILD_RUST_LOG=info xcrun simctl launch --console-pty "$udid" io.github.fliwheel > app.log 2>&1 &
+          for i in $(seq 60); do grep -q 'library at' app.log && break; sleep 1; done
+          cat app.log
+          port=$(grep -o 'library at http://127.0.0.1:[0-9]*' app.log | grep -o '[0-9]*$')
+          curl -sf "http://127.0.0.1:$port/api/info" | tee shots/info.json
+          echo
+          curl -sf "http://127.0.0.1:$port/api/music"
+          echo
+          data=$(xcrun simctl get_app_container "$udid" io.github.fliwheel data)
+          ls -la "$data/Documents"
+          test -d "$data/Documents/Games" && test -d "$data/Documents/Music"
+          sleep 8
+          xcrun simctl io "$udid" screenshot shots/library.png
+          # The iPod interface, after a restart.
+          curl -sf -X POST "http://127.0.0.1:$port/api/settings" -d '{"ui":"ipod"}'
+          xcrun simctl terminate "$udid" io.github.fliwheel
+          xcrun simctl launch "$udid" io.github.fliwheel
+          sleep 15
+          xcrun simctl io "$udid" screenshot shots/ipod.png
+          xcrun simctl spawn "$udid" log show --last 2m --predicate 'process == "fliwheel"' --style compact | tail -100 > shots/system.log || true
+          cp app.log shots/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: shots

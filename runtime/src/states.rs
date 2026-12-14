@@ -126,7 +126,7 @@ pub struct Rewind {
 impl Rewind {
     pub fn new() -> Rewind {
         // Phones have less memory to spare.
-        let budget = if cfg!(target_os = "android") { 96 << 20 } else { 256 << 20 };
+        let budget = if cfg!(any(target_os = "android", target_os = "ios")) { 96 << 20 } else { 256 << 20 };
         Rewind {
             states: VecDeque::new(),
             bytes: 0,

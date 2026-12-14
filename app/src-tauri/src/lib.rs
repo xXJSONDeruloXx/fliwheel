@@ -1,5 +1,5 @@
 //! The fliwheel app: the runtime's server in this process, its library page in a native
-//! window (desktop) or the whole screen (Android).
+//! window (desktop) or the whole screen (Android, iOS).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,13 +46,21 @@ fn extra_folders(app: &tauri::App) -> Vec<PathBuf> {
             }
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        // The app's Games folder, which the Files app shows under On My iPhone → fliwheel.
+        if let Some(dir) = documents(app, "Games") {
+            v.push(dir);
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = app;
     v
 }
 
 /// Music folders scanned besides those chosen in Settings: on Android the app's own folder
-/// in shared storage, where songs copied over USB need no permission.
+/// in shared storage, where songs copied over USB need no permission; on iOS the app's Music
+/// folder in the Files app.
 fn extra_music_folders(app: &tauri::App) -> Vec<PathBuf> {
     let mut v = Vec::new();
     #[cfg(target_os = "android")]
@@ -63,9 +71,24 @@ fn extra_music_folders(app: &tauri::App) -> Vec<PathBuf> {
             v.push(dir);
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        if let Some(dir) = documents(app, "Music") {
+            v.push(dir);
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = app;
     v
+}
+
+/// A folder in the app's Documents, made if missing: Info.ios.plist shares Documents with the
+/// Files app, so the player copies games and songs there.
+#[cfg(target_os = "ios")]
+fn documents(app: &tauri::App, name: &str) -> Option<PathBuf> {
+    let dir = app.path().document_dir().ok()?.join(name);
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 #[cfg(desktop)]

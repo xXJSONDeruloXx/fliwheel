@@ -32,6 +32,8 @@ fn wanted(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     if cfg!(target_os = "android") {
         n.ends_with(".apk")
+    } else if cfg!(target_os = "ios") {
+        n.ends_with(".ipa")
     } else if cfg!(windows) {
         n.ends_with("-setup.exe")
     } else if cfg!(target_os = "macos") {
@@ -45,6 +47,8 @@ fn wanted(name: &str) -> bool {
 fn asset_name(version: &str) -> Option<String> {
     if cfg!(target_os = "android") {
         Some(format!("fliwheel-{version}-android-arm64.apk"))
+    } else if cfg!(target_os = "ios") {
+        Some(format!("fliwheel-{version}-ios.ipa"))
     } else if cfg!(windows) {
         Some(format!("fliwheel_{version}_x64-setup.exe"))
     } else if cfg!(target_os = "macos") {

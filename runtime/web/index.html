@@ -748,6 +748,7 @@ async function softwareUpdate() {
       if (!r.ok) toast("Update failed: " + r.error);
       else if (r.action === "android") toast(NATIVE && NATIVE.installApk && NATIVE.installApk(r.path)
         ? "Confirm the update in Android's installer" : "Allow fliwheel to install updates, then try again");
+      else if (r.action === "sideload") toast("Install the new .ipa with your sideloading app");
       else if (r.action === "installing") toast("Installing fliwheel " + r.version + "…");
       else toast("Opened the download page");
     }
@@ -788,7 +789,7 @@ function settingsScreen() {
           toast(settings.lan ? "Restart fliwheel to let phones in" : "Phones can no longer connect after a restart");
         } });
         rows.push({ label: "Keys", go: keysScreen });
-        if (!NATIVE) rows.push({ label: "Game Folders", go: foldersScreen });
+        if (!NATIVE && ipodInfo.os !== "ios") rows.push({ label: "Game Folders", go: foldersScreen });
         rows.push({ label: "Import Games", act: async () => {
           const files = await pickFiles(".ipg,.zip", true);
           if (!files.length) return;
