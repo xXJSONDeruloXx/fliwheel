@@ -1,8 +1,8 @@
 # fliwheel
 
-[![fliwheel in 40 seconds: the iPod menus, Peggle, save states, fast-forward and rewind in Zuma, nano colours on Sonic, PAC-MAN, Tetris, Cubis 2, Bejeweled, Asphalt 4, Mystery Mansion Pinball, and Apple's own iPod firmware playing Brick](docs/media/fliwheel-reel.webp)](docs/media/fliwheel-reel.mp4)
+[![fliwheel in 40 seconds: the iPod menus, Peggle, save states, fast-forward and rewind in Zuma, nano colours on Sonic, PAC-MAN, Tetris, Cubis 2, Bejeweled, Asphalt 4, Mystery Mansion Pinball, and Apple's own iPod firmware playing Brick](docs/media/fliwheel-reel-4x5.webp)](docs/media/fliwheel-reel-4x5.mp4)
 
-*40 seconds of fliwheel ([MP4](docs/media/fliwheel-reel.mp4)): the iPod menus, save states, fast-forward and rewind, nano housings, a run of games, and Apple's own iPod firmware.*
+*40 seconds of fliwheel ([MP4](docs/media/fliwheel-reel-4x5.mp4)): the iPod menus, save states, fast-forward and rewind, nano housings, a run of games, and Apple's own iPod firmware.*
 
 `fliwheel` runs iPod click-wheel games on the desktop. It loads a game's
 executable, runs its ARM code, and stands in for the iPod's game runtime
