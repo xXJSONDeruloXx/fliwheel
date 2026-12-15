@@ -161,6 +161,8 @@ fn main() {
                 "cw" => m.bus.wheel.scroll(arg.parse().unwrap_or(1), now),
                 "ccw" => m.bus.wheel.scroll(-arg.parse().unwrap_or(1), now),
                 "shot" => write_ppm(&mut m, arg),
+                // park FILE: snapshot the machine at this moment.
+                "park" => std::fs::write(arg, m.snapshot()).expect("park"),
                 // dump ADDR LEN FILE: virtual memory to a file.
                 "dump" => {
                     let a = u32::from_str_radix(arg.trim_start_matches("0x"), 16).unwrap_or(0);

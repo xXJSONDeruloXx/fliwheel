@@ -97,6 +97,7 @@ pub struct Bus {
     pub reset_requested: bool,
 }
 
+
 /// A direct-mapped cache of page translations: (virtual page, physical page) per slot.
 pub struct Tlb(Vec<(u32, u32)>);
 
@@ -199,7 +200,17 @@ impl Bus {
     /// RAM behind an address: (which, offset).
     #[inline(always)]
     fn ram(&mut self, a: u32) -> Option<(&mut Vec<u8>, usize)> {
-        match phys(a).or_else(|| self.translate(a).and_then(phys)) {
+        let hit = match phys(a) {
+            Some(p) => Some(p),
+            // A game runs at 0x18000000: its pages hit the TLB on nearly every access, so look
+            // there before the (cold) table walk.
+            None if self.cp15.control & 1 != 0 && !(0x3800_0000..0x4000_0000).contains(&a) => match self.tlb.get(a >> 12) {
+                Some(p) => phys(p | (a & 0xfff)),
+                None => self.translate(a).and_then(phys),
+            },
+            None => None,
+        };
+        match hit {
             Some((false, o)) => Some((&mut self.sdram, o)),
             Some((true, o)) => Some((&mut self.iram, o)),
             None => None,
@@ -674,6 +685,14 @@ pub const AND_CALL: u32 = 0x0801_7ff8;
 /// The return of RetailOS 1.1.3's wheel-to-rows accumulator (0x081ab050; r0 holds the rows,
 /// r4 the accumulator), where [`wheel::Wheel::menu_rows`] answers instead.
 const WHEEL_ROWS_RET: u32 = 0x081a_b07c;
+/// FairPlay's eApp open and decrypt in RetailOS 1.1.3 (see [`Machine::plain_eapp`]).
+const FP_EAPP_OPEN: u32 = 0x082b_7508;
+const FP_DECRYPT: u32 = 0x0805_0bbc;
+const FP_CLOSE: u32 = 0x0832_bf48;
+/// The handle `plain_eapp` gives a decrypted executable: not an address the firmware allocates.
+const PLAIN_HANDLE: u32 = 0x504c_4149;
+/// The first eight bytes of every eApp: the magic and its load address.
+const EAPP_MAGIC: [u8; 8] = [0x65, 0x61, 0x70, 0x70, 0x00, 0x10, 0x00, 0x10];
 /// The accumulator's remainder of wheel travel short of a row.
 const WHEEL_ROWS_REMAINDER: u32 = 0x14;
 
@@ -769,6 +788,9 @@ impl Machine {
                 if self.bus.pc == WHEEL_ROWS_RET && !self.cpu.thumb_mode() {
                     self.wheel_rows();
                 }
+                if (self.bus.pc == FP_EAPP_OPEN || self.bus.pc == FP_DECRYPT || self.bus.pc == FP_CLOSE) && !self.cpu.thumb_mode() && self.plain_eapp() {
+                    continue;
+                }
                 if let Some(f) = self.first_seen.as_mut() {
                     let n = self.bus.insns;
                     f.entry(self.bus.pc >> 6).or_insert(n);
@@ -817,6 +839,48 @@ impl Machine {
             self.cpu.reg_set(m, 0, rows as u32);
             self.bus.poke32(acc + WHEEL_ROWS_REMAINDER, 0);
         }
+    }
+
+    /// Let RetailOS launch a game whose executable is already decrypted.
+    ///
+    /// Before it runs a title, the launcher checks every manifest file marked `Verify` with
+    /// FairPlay's `eapp_open(ctx, data, len, digest, sinf, sinf_len, &handle)` (no `.sinf` and no
+    /// handle: only the keyed digest is compared), then opens the executable with its `.sinf`,
+    /// decrypts it with `decrypt(handle, in, out, len)` and frees the handle with `close(handle)`.
+    /// A decrypted eApp fails the digest (-42022) and has nothing to decrypt, so for data that
+    /// already starts with the eApp header `eapp_open` succeeds with a marker handle, `decrypt`
+    /// copies through and `close` does nothing. Anything else, including encrypted executables,
+    /// goes to the firmware's own code.
+    fn plain_eapp(&mut self) -> bool {
+        let m = self.cpu.mode();
+        let r = |c: &Cpu, i: u8| c.reg_get(m, i);
+        let (r0, r1, r2, r3) = (r(&self.cpu, 0), r(&self.cpu, 1), r(&self.cpu, 2), r(&self.cpu, 3));
+        if self.bus.pc == FP_EAPP_OPEN {
+            let magic: Vec<u8> = (0..8).map(|i| self.bus.peek8(r1.wrapping_add(i))).collect();
+            if r2 < 0x28 || magic != EAPP_MAGIC {
+                return false;
+            }
+            let sp = r(&self.cpu, reg::SP);
+            let handle = self.bus.peek32(sp + 8);
+            if handle != 0 {
+                self.bus.poke32(handle, PLAIN_HANDLE);
+            }
+            log::info!("plain eApp of {} bytes: {}", r2, if handle != 0 { "opened" } else { "digest accepted" });
+        } else if r0 != PLAIN_HANDLE {
+            return false;
+        } else if self.bus.pc == FP_DECRYPT {
+            if r1 != r2 {
+                for i in 0..r3 {
+                    let b = self.bus.peek8(r1.wrapping_add(i));
+                    self.bus.poke8(r2.wrapping_add(i), b);
+                }
+            }
+        }
+        let lr = r(&self.cpu, reg::LR);
+        self.cpu.reg_set(m, 0, 0);
+        self.cpu.reg_set(m, reg::PC, lr);
+        self.bus.insns += 1;
+        true
     }
 
     /// Answer an ANDCall from the disk image and return to the caller.
