@@ -61,8 +61,16 @@ fn main() {
             }
             // spin N: N wheel steps the way the app sends them (the finger lifts when idle).
             "spin" => link.turn(arg.parse::<f64>().unwrap() / 2.0),
-            // drag N: spin by a finger that rests on the wheel until `lift`, as the screen's wheel sends.
-            "drag" => link.turn_finger(arg.parse::<f64>().unwrap() / 2.0, true),
+            // drag N: N steps by a finger that rests on the wheel until `lift`, as the screen's
+            // wheel sends them: a step every 25 ms, a brisk finger. All at once they would be a
+            // flick RetailOS accelerates by a varying amount.
+            "drag" => {
+                let n: i32 = arg.parse().unwrap();
+                for _ in 0..n.abs() {
+                    link.turn_finger(n.signum() as f64 / 2.0, true);
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
             "lift" => link.lift(),
             "turn" => {
                 let n: i32 = arg.parse().unwrap();
