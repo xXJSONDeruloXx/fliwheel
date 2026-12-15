@@ -579,7 +579,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "fliwheel-library-test-{}-{}.plist",
             std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            std::thread::current().name().unwrap_or("test").replace(':', "-")
         ));
         fs::write(
             &path,
