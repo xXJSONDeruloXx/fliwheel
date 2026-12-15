@@ -8756,31 +8756,15 @@ impl Eapp {
             return ret;
         }
 
-        // Audio:52 (r0=rserver base) and Audio:51 (r0=prev_ret, r3=shared_ptr)
-        // are part of Lost's render-server init. The game divides:
-        //   result = -Audio51_ret / Audio52_ret
-        // Keep the measured non-zero returns for those two init shapes.
-        if ordinal == 52 && args[0] >= 0x1000_0000 {
-            info!(
-                target: "EAPP_GL",
-                "audio_52_rserver: r0={:#010x} ret=1",
-                args[0]
-            );
-            return 1;
-        }
-        if ordinal == 52 && self.metadata.title == "12345" {
-            // Vortex uses Audio:52 as its 0xff divisor/format default. The
-            // PR #3 runner returns 0xff for its normal call (r0=0x10001);
-            // only the LOST render-server shape above returns 1.
+        // Audio:51 is the iPod's volume and Audio:52 its maximum: RetailOS
+        // 1.3 (5.5G) returns 0xff from #52 and the volume scaled to 0..0xff
+        // from #51, and the nano's Audio #47/#48 are the same pair. Games
+        // scale their effects by the ratio: Asphalt 4's 5G build plays each
+        // effect at `#51 * 0xffff / #52` and drops it at 0
+        // (`0x18006154`), Vortex divides by #52, LOST takes `-#51 / #52`.
+        // The volume is always full here.
+        if ordinal == 51 || ordinal == 52 {
             return 0xff;
-        }
-        if ordinal == 51 && args[3] >= 0x1000_0000 {
-            info!(
-                target: "EAPP_GL",
-                "audio_51_rserver: r0={:#010x} ret=1",
-                args[0]
-            );
-            return 1;
         }
 
         match ordinal {
