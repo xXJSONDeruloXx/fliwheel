@@ -1,5 +1,5 @@
 //! Boot RetailOS headless and save screenshots: `fwboot DATA_DIR OUT_DIR [script]`.
-//! The script is `;`-separated: `wait SECS`, `shot NAME`, `press BUTTON`, `turn STEPS`.
+//! The script is `;`-separated: `wait SECS`, `shot NAME`, `press BUTTON`, `turn STEPS`, `spin STEPS`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -40,6 +40,8 @@ fn main() {
                 link.push(WheelEvent::Button(b, true));
                 link.push(WheelEvent::Button(b, false));
             }
+            // spin N: N wheel steps the way the app sends them (the finger lifts when idle).
+            "spin" => link.turn(arg.parse::<f64>().unwrap() / 2.0),
             "turn" => {
                 let n: i32 = arg.parse().unwrap();
                 link.push(WheelEvent::Touch);

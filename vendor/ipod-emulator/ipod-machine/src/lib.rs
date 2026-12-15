@@ -4512,6 +4512,20 @@ pub struct Machine {
     /// Function names recovered from the image by `extract_symbols`, keyed by entry address.
     pub symbols: BTreeMap<u32, String>,
     pub breakpoints: Vec<u32>,
+    /// RetailOS's FairPlay entry points, for launching a title whose executable is already
+    /// decrypted; see [`PlainEapp`].
+    pub plain_eapp: Option<PlainEapp>,
+    /// The instruction just after RetailOS marks a cross-core message answered, held at 0 as
+    /// RetailOS runs from its alias there; on reaching it the core that answered gives the other
+    /// a turn. See [`Machine::RETAIL_1_3_REPLY_POSTED`].
+    pub reply_posted: Option<u32>,
+    /// A title [`PlainEapp`] let RetailOS load, as `(entry, image base, image length)`: when the
+    /// PC reaches its entry its OpenGLES imports move to this machine's renderer; see
+    /// [`Machine::adopt_title_gl`].
+    title_pending: Option<(u32, u32, u32)>,
+    /// Whether a RetailOS-loaded title draws with this machine's renderer: its frames are in
+    /// `framebuffer` and `frames_presented` counts them, not the BCM.
+    pub title_gl: bool,
     /// `(pc, regs)` for each breakpoint hit.
     pub break_log: Vec<(u32, [u32; 16])>,
     /// `--stop-at=ADDR[:N]` — halt the machine the Nth time the PC reaches ADDR.
@@ -4717,6 +4731,10 @@ pub struct Machine {
     pub pipeline: u32,
     /// `EAPP_NO_MODULATE=1` — ignore the constant colour register entirely.
     pub no_modulate: bool,
+    /// `EAPP_LEGACY_MODULATE=1` and `EAPP_QUAD_DUMP=N`, read once: the rasteriser consults the
+    /// first for every pixel, and an environment lookup there cost a quarter of a game's frame.
+    legacy_modulate: bool,
+    quad_dump: Option<usize>,
     pub log_alloc: bool,
     /// Extra bytes delivered past a read's length, for `EAPP_READAHEAD`.
     pub readahead: u32,
@@ -4814,6 +4832,14 @@ pub struct Machine {
     /// billion instructions moves `usec` by minutes in one of them — forward or backward, in `u32`
     /// arithmetic firmware reads as ordinary elapsed time.
     pub instr_per_usec: usize,
+    /// `executed` at which `mem.usec` next moves, and the divisor that was worked out for; see
+    /// the step loop. Zero recomputes.
+    usec_due: usize,
+    usec_ipu: usize,
+    /// The next multiple of `mem.quantum` at or above `executed`, and that quantum; see
+    /// [`Machine::cop_turn`].
+    cop_mult: usize,
+    cop_q: usize,
     /// What the clock owes to a divisor that moved mid-run, which is what makes moving one
     /// continuous.
     ///
@@ -5158,6 +5184,10 @@ impl Machine {
             edges: None,
             symbols: BTreeMap::new(),
             breakpoints: Vec::new(),
+            plain_eapp: None,
+            reply_posted: None,
+            title_pending: None,
+            title_gl: false,
             stop_at: Vec::new(),
             retwatch: None,
             retwatch_log: Capped::new(4096),
@@ -5216,6 +5246,8 @@ impl Machine {
             merge_completions: std::env::var("EAPP_MERGE_COMPLETIONS").is_ok(),
             pipeline: 0,
             no_modulate: std::env::var("EAPP_NO_MODULATE").is_ok(),
+            legacy_modulate: std::env::var_os("EAPP_LEGACY_MODULATE").is_some(),
+            quad_dump: std::env::var("EAPP_QUAD_DUMP").ok().and_then(|v| v.parse().ok()),
             log_alloc: std::env::var("EAPP_LOG_ALLOC").is_ok(),
             readahead: std::env::var("EAPP_READAHEAD")
                 .ok()
@@ -5278,6 +5310,10 @@ impl Machine {
             call_at: 0,
             call_log_on: false,
             instr_per_usec: CLOCK,
+            usec_due: 0,
+            usec_ipu: 0,
+            cop_mult: 0,
+            cop_q: 0,
             usec_offset: 0,
             until_usec: None,
             idle_steps: 0,
@@ -5342,17 +5378,6 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
         // Metadata: Lost reaches exactly two ordinals, both from one wrapper at 0x18006d48.
         // #62 is the now-playing playlist — it is never dereferenced, only handed back, so a stable
         // non-NULL block is enough; a NULL would be the failure value. #134 is its track count.
-        // The render-server lifecycle — NOT a draw path. Lost draws with the ordinary
-        // #137/#40/#37 vertex-array calls, but only once the server reports itself started.
-        // #152 start, #153 stop, #159 select built-in pipeline, #164 set the server image
-        // (the `rserver.bin` blob). Each answers 1 for success; 0, which an unstubbed entry
-        // returns, means failure.
-        self.set_stub("OpenGLES", 125, Stub::GlUniformMatrix { value: 3 });
-        self.set_stub("OpenGLES", 152, Stub::GlStartRenderServer);
-        self.set_stub("OpenGLES", 153, Stub::Value(1));
-        self.set_stub("OpenGLES", 159, Stub::PipelineSelect);
-        self.set_stub("OpenGLES", 164, Stub::Value(1));
-
         let playlist = self.scratch(0x90);
         self.set_stub("Metadata", 62, Stub::Value(playlist));
         self.set_stub("Metadata", 134, Stub::AudioStreamCount);
@@ -5361,48 +5386,7 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
         // Everything the §18.0 coverage audit settled, shared with `trace` so a finding cannot be
         // true in the viewer and missing from the tool that measures it.
         self.install_audit_stubs();
-        self.set_stub("OpenGLES", 12, Stub::GlClear);
-        self.set_stub("OpenGLES", 13, Stub::GlClearColor);
-        self.set_stub("OpenGLES", 157, Stub::GlSwap);
-        self.set_stub("OpenGLES", 137, Stub::GlVertexAttribPointer);
-        self.set_stub("OpenGLES", 37, Stub::GlDrawArrays);
-        // #38 glDrawElements — Pac-Man's maze and pellet field are indexed draws.
-        self.set_stub("OpenGLES", 38, Stub::GlDrawElements);
-        // #45 glGenTextures — names start at 1, so 0 stays "unbound".
-        self.set_stub("OpenGLES", 45, Stub::GlGenTextures);
-        // #148 glUniform4xvAPPLE — the per-draw modulate colour, 16.16 fixed. #120 is the float twin.
-        self.set_stub("OpenGLES", 148, Stub::GlUniform4x { fixed: true });
-        self.set_stub("OpenGLES", 120, Stub::GlUniform4x { fixed: false });
-        // #158 — a private enable/disable whose meaning lives in the render-server firmware. Accept it.
-        self.set_stub("OpenGLES", 158, Stub::Value(0x3000));
-        // #165/#166 loadIdentity and #167 ortho are plain matrix maths with no driver state.
-        self.set_stub("OpenGLES", 165, Stub::GlLoadIdentity { fixed: false });
-        self.set_stub("OpenGLES", 166, Stub::GlLoadIdentity { fixed: true });
-        self.set_stub("OpenGLES", 167, Stub::GlOrtho);
-        // The mat4 helpers. #175 is not optional: Minigolf's only glUniformMatrix4fv upload is built
-        // by it into a stack frame, so leaving it a no-op fed that upload uninitialised stack.
-        self.set_stub("OpenGLES", 169, Stub::GlMatrixOp { op: MatrixOp::Translate });
-        self.set_stub("OpenGLES", 171, Stub::GlMatrixOp { op: MatrixOp::Scale });
-        self.set_stub("OpenGLES", 173, Stub::GlMatrixOp { op: MatrixOp::Rotate });
-        self.set_stub("OpenGLES", 175, Stub::GlMatrixOp { op: MatrixOp::Mult });
-        // #105 glTexSubImage2D — Bejeweled and Zuma refill existing textures through it.
-        self.set_stub("OpenGLES", 105, Stub::GlTexSubImage2D);
-        // Lost's own colour and matrix paths: it calls neither #148 nor #125.
-        self.set_stub("OpenGLES", 147, Stub::GlUniform4xScalar);
-        self.set_stub("OpenGLES", 149, Stub::GlUniformMatrixFixed);
-        // #53 glGetError is exactly `return the pending error, then clear it`; 0 is the right answer
-        // when none is pending. #84 glPixelStorei is inert on this driver — neither #99 nor #105
-        // consults alignment — and #101 glTexParameterf stores nothing, so filters are fixed-function.
-        self.set_stub("OpenGLES", 4, Stub::GlBindTexture);
-        self.set_stub("OpenGLES", 19, Stub::GlCompressedTexImage2D);
-        // #99 glTexImage2D — named from Apple's implementation at 0x00270240. Unstubbed it returned
-        // 0 and the upload was dropped, which is why the golf course rendered as a white field.
-        self.set_stub("OpenGLES", 99, Stub::GlTexImage2D);
-        // #21 glCopyTexImage2D — render-to-texture. Minigolf allocates a screen-sized texture from a
-        // placeholder and then fills it from the framebuffer; without this the placeholder is drawn.
-        self.set_stub("OpenGLES", 21, Stub::GlCopyTexImage2D);
-        self.set_stub("OpenGLES", 40, Stub::GlEnableVertexAttribArray);
-        self.set_stub("OpenGLES", 36, Stub::GlDisableVertexAttribArray);
+        self.install_gl_stubs();
         // `Audio #52` (the 255 divisor) now lives in the shared defaults in lib.rs, so `trace` and
         // `play` agree on it; research/01's "any non-zero" sweep landed on 1, the measured value is
         // 0xff. See the comment there for the Hold'em divide-by-zero it was silently causing.
@@ -5488,6 +5472,64 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
     ///
     /// `seed` is the reason byte the one-time init call sees. 5 is what the sweep was built on;
     /// [`defaults_for`] carries the titles that need otherwise (Hold'em needs 0).
+    /// The OpenGLES stubs: the renderer, the matrix helpers and the render-server lifecycle.
+    /// Shared by [`Machine::install_game_stubs`] and [`Machine::adopt_title_gl`], which runs a
+    /// title RetailOS loaded with the same renderer.
+    pub fn install_gl_stubs(&mut self) {
+        // The render-server lifecycle — NOT a draw path. Lost draws with the ordinary
+        // #137/#40/#37 vertex-array calls, but only once the server reports itself started.
+        // #152 start, #153 stop, #159 select built-in pipeline, #164 set the server image
+        // (the `rserver.bin` blob). Each answers 1 for success; 0, which an unstubbed entry
+        // returns, means failure.
+        self.set_stub("OpenGLES", 125, Stub::GlUniformMatrix { value: 3 });
+        self.set_stub("OpenGLES", 152, Stub::GlStartRenderServer);
+        self.set_stub("OpenGLES", 153, Stub::Value(1));
+        self.set_stub("OpenGLES", 159, Stub::PipelineSelect);
+        self.set_stub("OpenGLES", 164, Stub::Value(1));
+        self.set_stub("OpenGLES", 12, Stub::GlClear);
+        self.set_stub("OpenGLES", 13, Stub::GlClearColor);
+        self.set_stub("OpenGLES", 157, Stub::GlSwap);
+        self.set_stub("OpenGLES", 137, Stub::GlVertexAttribPointer);
+        self.set_stub("OpenGLES", 37, Stub::GlDrawArrays);
+        // #38 glDrawElements — Pac-Man's maze and pellet field are indexed draws.
+        self.set_stub("OpenGLES", 38, Stub::GlDrawElements);
+        // #45 glGenTextures — names start at 1, so 0 stays "unbound".
+        self.set_stub("OpenGLES", 45, Stub::GlGenTextures);
+        // #148 glUniform4xvAPPLE — the per-draw modulate colour, 16.16 fixed. #120 is the float twin.
+        self.set_stub("OpenGLES", 148, Stub::GlUniform4x { fixed: true });
+        self.set_stub("OpenGLES", 120, Stub::GlUniform4x { fixed: false });
+        // #158 — a private enable/disable whose meaning lives in the render-server firmware. Accept it.
+        self.set_stub("OpenGLES", 158, Stub::Value(0x3000));
+        // #165/#166 loadIdentity and #167 ortho are plain matrix maths with no driver state.
+        self.set_stub("OpenGLES", 165, Stub::GlLoadIdentity { fixed: false });
+        self.set_stub("OpenGLES", 166, Stub::GlLoadIdentity { fixed: true });
+        self.set_stub("OpenGLES", 167, Stub::GlOrtho);
+        // The mat4 helpers. #175 is not optional: Minigolf's only glUniformMatrix4fv upload is built
+        // by it into a stack frame, so leaving it a no-op fed that upload uninitialised stack.
+        self.set_stub("OpenGLES", 169, Stub::GlMatrixOp { op: MatrixOp::Translate });
+        self.set_stub("OpenGLES", 171, Stub::GlMatrixOp { op: MatrixOp::Scale });
+        self.set_stub("OpenGLES", 173, Stub::GlMatrixOp { op: MatrixOp::Rotate });
+        self.set_stub("OpenGLES", 175, Stub::GlMatrixOp { op: MatrixOp::Mult });
+        // #105 glTexSubImage2D — Bejeweled and Zuma refill existing textures through it.
+        self.set_stub("OpenGLES", 105, Stub::GlTexSubImage2D);
+        // Lost's own colour and matrix paths: it calls neither #148 nor #125.
+        self.set_stub("OpenGLES", 147, Stub::GlUniform4xScalar);
+        self.set_stub("OpenGLES", 149, Stub::GlUniformMatrixFixed);
+        // #53 glGetError is exactly `return the pending error, then clear it`; 0 is the right answer
+        // when none is pending. #84 glPixelStorei is inert on this driver — neither #99 nor #105
+        // consults alignment — and #101 glTexParameterf stores nothing, so filters are fixed-function.
+        self.set_stub("OpenGLES", 4, Stub::GlBindTexture);
+        self.set_stub("OpenGLES", 19, Stub::GlCompressedTexImage2D);
+        // #99 glTexImage2D — named from Apple's implementation at 0x00270240. Unstubbed it returned
+        // 0 and the upload was dropped, which is why the golf course rendered as a white field.
+        self.set_stub("OpenGLES", 99, Stub::GlTexImage2D);
+        // #21 glCopyTexImage2D — render-to-texture. Minigolf allocates a screen-sized texture from a
+        // placeholder and then fills it from the framebuffer; without this the placeholder is drawn.
+        self.set_stub("OpenGLES", 21, Stub::GlCopyTexImage2D);
+        self.set_stub("OpenGLES", 40, Stub::GlEnableVertexAttribArray);
+        self.set_stub("OpenGLES", 36, Stub::GlDisableVertexAttribArray);
+    }
+
     pub fn start_title(
         &mut self,
         vectors: &[u32],
@@ -6847,9 +6889,7 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
         // A block of text drawn as several sub-quads looks like one huge minification in the
         // summary row (its pos/uv are the min/max over ALL of them) while each quad may be 1:1 —
         // the only way to tell is per quad.
-        if std::env::var("EAPP_QUAD_DUMP").ok().and_then(|v| v.parse::<usize>().ok())
-            == Some(count as usize)
-        {
+        if self.quad_dump == Some(count as usize) {
             for q in 0..n / 4 {
                 let b = q * 4;
                 let (xs, ys): (Vec<f32>, Vec<f32>) =
@@ -7107,9 +7147,7 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
                 // and a black register, and taking the register there painted the panel as a
                 // solid black bar across the screen.
                 // `EAPP_LEGACY_MODULATE=1` ignores the colour array, for the same A/B reason.
-                let colour_array = self.attr_enabled[2]
-                    && self.arrays[2].is_some()
-                    && std::env::var_os("EAPP_LEGACY_MODULATE").is_none();
+                let colour_array = self.attr_enabled[2] && self.arrays[2].is_some() && !self.legacy_modulate;
                 if self.modulate != [1.0; 4]
                     && (!self.no_modulate || (tex_alpha_only && !colour_array))
                 {
@@ -7857,10 +7895,26 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
     ///
     /// **How to make `the_clock_may_be_moved_mid_run_without_moving_the_time` go red:** assign
     /// `instr_per_usec` here and delete the correction under it.
+    /// Whether the coprocessor's turn is due: `executed` is a multiple of `mem.quantum`, the test
+    /// the step loop makes every instruction, answered without a division on each one.
+    #[inline]
+    fn cop_turn(&mut self) -> bool {
+        let q = self.mem.quantum;
+        if q == 0 {
+            return self.executed == 0;
+        }
+        if q != self.cop_q || self.executed > self.cop_mult || self.cop_mult - self.executed >= q {
+            self.cop_q = q;
+            self.cop_mult = self.executed.div_ceil(q) * q;
+        }
+        self.executed == self.cop_mult
+    }
+
     pub fn set_clock(&mut self, ipu: usize) {
         let ipu = ipu.max(1);
         let was = self.usec_now(self.instr_per_usec.max(1));
         self.instr_per_usec = ipu;
+        self.usec_due = 0;
         self.idle_frac = 0;
         // What the identity answers at the new divisor, against what it has to answer instead.
         self.usec_offset = self
@@ -7954,6 +8008,11 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
             self.cop.step(&mut self.mem);
             self.cop_executed += 1;
             ran += 1;
+            // The same hand-over the other way: a reply the COP has just posted is the CPU's to
+            // see now. See [`Machine::RETAIL_1_3_REPLY_POSTED`].
+            if self.reply_posted.is_some_and(|r| self.cop.regs[15] & 0x0fff_ffff == r) {
+                break;
+            }
         }
         self.mem.asking = Core::Cpu;
         ran
@@ -8128,9 +8187,7 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
             // to a quantum from now. Without it the quantum is a claim that nothing observable
             // happens between turns, and across this particular edge that claim is false — see the
             // `COP_CTL` write path for the two-instruction window it was losing.
-            if self.mem.second_core
-                && (self.mem.yield_to_cop || self.executed.is_multiple_of(self.mem.quantum))
-            {
+            if self.mem.second_core && (self.mem.yield_to_cop || self.cop_turn()) {
                 self.mem.yield_to_cop = false;
                 self.run_cop(self.mem.quantum);
             }
@@ -8347,6 +8404,21 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
             // instruction that *caused* it, not the one after.
             let watched = self.watch.map(|a| (a, self.mem.read32(a)));
 
+            if self.reply_posted.is_some_and(|r| pc & 0x0fff_ffff == r) {
+                self.mem.yield_to_cop = true;
+            }
+            if let Some(p) = self.plain_eapp {
+                if self.plain_eapp_call(pc, p) {
+                    continue;
+                }
+                if let Some((entry, base, len)) = self.title_pending {
+                    if pc == entry {
+                        self.title_pending = None;
+                        self.adopt_title_gl(base, len);
+                    }
+                }
+            }
+
             let trapped = if (self.trap_lo..=self.trap_hi).contains(&pc) {
                 self.traps.get(&pc).copied()
             } else {
@@ -8354,7 +8426,9 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
             };
             if let Some((fi, gi)) = trapped {
                 let return_to = self.cpu.regs[14];
-                self.trace.push(Call {
+                // Not for a title RetailOS runs: that one plays for as long as the player likes,
+                // and a record of every GL call grows without bound (50 MB in half a minute).
+                if !self.title_gl { self.trace.push(Call {
                     framework: self.names[fi].clone(),
                     index: gi,
                     args: [
@@ -8373,7 +8447,7 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
                         ]
                     },
                     return_to,
-                });
+                }); }
                 let name = &self.names[fi];
                 let result = match self.stubs.get(&(name.clone(), gi)) {
                     Some(Stub::Alloc) => self.alloc(self.cpu.regs[0]),
@@ -9909,8 +9983,17 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
             // interpreter is one instruction per step, so ~75 instructions is ~1 µs. The ratio only
             // has to be plausible: firmware compares elapsed against its own timeouts, so what
             // matters is that time moves forward at a sane rate, not that it matches real silicon.
+            //
+            // `usec` moves only when `executed` crosses a multiple of the divisor, so it is worked
+            // out there rather than with a division on every instruction. Anything that moves the
+            // clock some other way (`set_clock`, `restore`) zeroes `usec_due`.
             if self.mem.usec_timer.is_some() {
-                self.mem.usec = self.usec_now(self.instr_per_usec.max(1));
+                let ipu = self.instr_per_usec.max(1);
+                if self.executed >= self.usec_due || ipu != self.usec_ipu || self.usec_due - self.executed > ipu {
+                    self.mem.usec = self.usec_now(ipu);
+                    self.usec_ipu = ipu;
+                    self.usec_due = (self.executed / ipu + 1) * ipu;
+                }
             }
             // Sampling profiler. A run that ends in "BudgetExhausted" says nothing about where the
             // time went, and the 16-entry tail of `last instructions` only ever shows the innermost
@@ -10974,6 +11057,17 @@ fn put_ata_str(dst: &mut [u16], s: &str) {
 /// Internal BCM addresses, from the same source.
 const BCMA_COMMAND: u32 = 0x1f8;
 const BCMA_STATUS: u32 = 0x1fc;
+/// The mode handshake word; see `Bcm::mode_handshake`.
+const BCMA_HANDSHAKE: u32 = 0x1f0;
+/// What the running co-processor firmware leaves in [`BCMA_HANDSHAKE`].
+const VC_IDLE: u32 = 0xa5a5_0000;
+/// The game renderer's descriptor and the blocks it names; see `Bcm::game_ring_doorbell`. The
+/// placements are ours, clear of the renderer's own upload at 0, the service directory at
+/// `REG_BASE` and the frame store at `BCMA_CMDPARAM`.
+const GAME_RING_DESC: u32 = 0xc000_0000;
+const GAME_RING_STATUS: u32 = 0x0002_0000;
+const GAME_RING_HOST: u32 = 0x0002_0008;
+const GAME_RING: u32 = 0x0002_0100;
 /// `BCMA_CMDPARAM` — Rockbox's own name for it, and its own gloss: *"Parameters/data for
 /// commands"*. Both roles are real. `LCD_UPDATE` reads it as a bare 320x240 frame; `LCD_UPDATERECT`
 /// reads it as an 8-word header followed by the rectangle the header describes.
@@ -11070,7 +11164,142 @@ fn ring_used(lo: u32, hi: u32, rd: u32, wr: u32) -> u32 {
 /// firmware long past the point where it would have armed it. `ipod-boot from-idle` did exactly
 /// that: it built its cached snapshot through `cold_argv`, which has no `--clickwheel`, and every
 /// restored run silently ignored the wheel. See its cache key.
+/// Where RetailOS keeps FairPlay's eApp calls, so a title whose executable is already decrypted
+/// can launch.
+///
+/// Before it runs a title the launcher checks each manifest file marked `Verify` with
+/// `open(ctx, data, len, digest, 0, 0)`, which compares only the keyed digest; it then opens the
+/// executable with `open(ctx, exe, len, digest, sinf, &handle)`, decrypts it in place with
+/// `decrypt(handle, in, out, len)` and frees the handle with `close(handle)`. A decrypted eApp
+/// fails the digest and has nothing to decrypt, so for data that already starts with the eApp
+/// header `open` succeeds with a marker handle, `decrypt` copies through and `close` does nothing.
+/// Anything else, an encrypted executable included, runs the firmware's own code.
+#[derive(Clone, Copy, Debug)]
+pub struct PlainEapp {
+    pub open: u32,
+    pub decrypt: u32,
+    pub close: u32,
+}
+
+impl PlainEapp {
+    /// RetailOS 1.3 for the 5.5G (`iPod_25.1.3`), traced from the launcher at 0x10131b3c.
+    pub const RETAIL_1_3_5_5G: PlainEapp = PlainEapp { open: 0x1001_1574, decrypt: 0x1001_02b0, close: 0x1000_e768 };
+}
+
 impl Machine {
+    /// `bx lr` after `strh 1, [msg, #6]` in RetailOS 1.3 (5.5G), the store by which the core
+    /// serving a cross-core mailbox (`FUN_002353b0`) tells a waiting sender its synchronous
+    /// message is answered.
+    ///
+    /// **Why the serving core yields there.** The server does not retire such a message: it
+    /// returns with the read index where it was, and the sender, spinning on that halfword
+    /// (`FUN_00235250`), copies the result back and advances the index itself. On the part the
+    /// sender sees the store within a few cycles and takes the mailbox's two-core lock first. Here
+    /// it saw it only at its next quantum, up to 1 000 instructions later, and by then the server
+    /// had looped and run the same message a second time. For the proxy that holds an object's
+    /// mutex on the COP's behalf that meant a lock taken twice and released once: leaving a game
+    /// then wedged every time, the CPU's server blocked on that mutex and the COP waiting on the
+    /// server, with RetailOS's screen left black. Handing over at the store lets the sender
+    /// register for the lock, and the lock is fair, so it retires the message before the server
+    /// can take it again.
+    pub const RETAIL_1_3_REPLY_POSTED: u32 = 0x0021_bb18;
+}
+
+/// The handle [`PlainEapp`] hands out: not an address the firmware's heap gives out.
+const PLAIN_HANDLE: u32 = 0x504c_4149;
+
+impl Machine {
+    /// One of [`PlainEapp`]'s calls, answered here (true) or left to the firmware (false).
+    /// RetailOS runs from its alias at 0 as well as at 0x10000000, so both spellings match.
+    /// Asked on every instruction, so the common answer — not one of the three — is a few
+    /// comparisons, and the work is out of line.
+    #[inline]
+    fn plain_eapp_call(&mut self, pc: u32, p: PlainEapp) -> bool {
+        let at = |a: u32| pc == a || pc == a & 0x0fff_ffff;
+        if !(at(p.open) || at(p.decrypt) || at(p.close)) {
+            return false;
+        }
+        self.plain_eapp_answer(pc, p)
+    }
+
+    #[cold]
+    fn plain_eapp_answer(&mut self, pc: u32, p: PlainEapp) -> bool {
+        let at = |a: u32| pc == a || pc == a & 0x0fff_ffff;
+        let r = self.cpu.regs;
+        if at(p.open) {
+            if r[2] < 0x28 || self.mem.read32(r[1]) != 0x7070_6165 || self.mem.read32(r[1].wrapping_add(4)) != 0x1000_1000 {
+                return false;
+            }
+            let handle = self.mem.read32(r[13].wrapping_add(4));
+            if handle != 0 {
+                self.mem.write32(handle, PLAIN_HANDLE);
+            }
+        } else if at(p.decrypt) && r[0] == PLAIN_HANDLE {
+            if r[1] != r[2] {
+                for i in 0..r[3] {
+                    let b = self.mem.read8(r[1].wrapping_add(i));
+                    self.mem.write8(r[2].wrapping_add(i), b);
+                }
+            }
+            let entry = self.mem.read32(r[2].wrapping_add(0x14));
+            self.title_pending = Some((entry, r[2], r[3]));
+        } else if !(at(p.close) && r[0] == PLAIN_HANDLE) {
+            return false;
+        }
+        self.cpu.regs[0] = 0;
+        self.cpu.regs[15] = r[14];
+        true
+    }
+
+    /// Draw a title RetailOS loaded with this machine's OpenGLES renderer.
+    ///
+    /// On the 5G RetailOS's GL client turns a title's GL calls into records for a renderer it
+    /// uploads to the VideoCore, and the BCM model runs no VideoCore code. So once RetailOS has
+    /// resolved the title's imports, this points its OpenGLES thunks at the same stubs the
+    /// standalone player uses, which were measured against this RetailOS's own GL functions.
+    /// Every other import stays RetailOS's. Returns false for an image it cannot parse.
+    pub fn adopt_title_gl(&mut self, base: u32, len: u32) -> bool {
+        let image: Vec<u8> = (0..len).map(|i| self.mem.read8(base.wrapping_add(i))).collect();
+        let Ok(app) = EApp::parse(image) else { return false };
+        self.traps.clear();
+        self.names.clear();
+        for (fi, fw) in app.frameworks.iter().enumerate() {
+            self.names.push(fw.name.clone());
+            if fw.name != "OpenGLES" {
+                continue;
+            }
+            for (gi, &thunk) in fw.thunks.iter().enumerate() {
+                let trap = TRAP_BASE + fi as u32 * TRAP_STRIDE + gi as u32 * 4;
+                let literal = thunk.wrapping_add(8).wrapping_add(self.mem.read32(thunk) & 0xfff);
+                self.mem.write32(literal, trap);
+                self.traps.insert(trap, (fi, gi));
+            }
+        }
+        self.trap_lo = self.traps.keys().copied().min().unwrap_or(u32::MAX);
+        self.trap_hi = self.traps.keys().copied().max().unwrap_or(0);
+        self.install_gl_stubs();
+        self.install_audit_gl();
+        self.install_audit_twa();
+        // A fresh title starts with a fresh GL: nothing bound, nothing uploaded.
+        self.textures.clear();
+        self.texture_target.clear();
+        self.bound_texture = 0;
+        self.bound_texture_u0 = 0;
+        self.bound_texture_u1 = 0;
+        self.active_texture_unit = 0;
+        self.attr_enabled = [false; 8];
+        self.arrays = Default::default();
+        self.mvp = None;
+        self.modulate = [1.0; 4];
+        self.next_texture_name = 0;
+        self.proj_flips_y = false;
+        self.pipeline = 0;
+        self.clear_color = [0.0; 4];
+        self.framebuffer.fill(0);
+        self.title_gl = true;
+        true
+    }
+
     pub fn snapshot(&self) -> Vec<u8> {
         let mut o = Vec::new();
         let w32 = |o: &mut Vec<u8>, v: u32| o.extend_from_slice(&v.to_le_bytes());
@@ -11240,6 +11469,7 @@ impl Machine {
         if b.len() < 8 || &b[..8] != b"IPODSNP9" {
             return false;
         }
+        self.usec_due = 0;
         let mut p = 8usize;
         // **Every read is bounds-checked, and a short image is refused rather than fatal.** These
         // used to index `b` directly, so a truncated snapshot did not return false — it *panicked*,

@@ -21,6 +21,8 @@ pub use ipod_machine::wheel_button;
 pub const FB_W: usize = 320;
 pub const FB_H: usize = 240;
 const FB_FRONT: u32 = 0x000e_0000;
+/// How long a title may go without presenting a frame before the screen is RetailOS's again.
+const TITLE_IDLE_USEC: u32 = 500_000;
 const RAM_BASE: u32 = 0x1100_0000;
 const RAM_SIZE: usize = 0x0080_0000;
 const SLICE: usize = 250_000;
@@ -132,6 +134,9 @@ pub fn build(drive: &Path) -> Result<Booted, String> {
     let app = placeholder_app();
     let mut m = Machine::new(&app, RAM_BASE, RAM_SIZE);
     m.mem.second_core = true;
+    // Titles from the library are installed already decrypted.
+    m.plain_eapp = Some(ipod_machine::PlainEapp::RETAIL_1_3_5_5G);
+    m.reply_posted = Some(Machine::RETAIL_1_3_REPLY_POSTED);
     ipod_machine::map_hardware(&mut m, true);
     ipod_machine::seed_chip_id(&mut m);
 
@@ -223,6 +228,7 @@ fn unpark(m: &mut Machine, b: &[u8]) -> bool {
     let extra: serde_json::Value = serde_json::from_slice(&b[n..tail]).unwrap_or_default();
     let Some(bcm) = m.mem.bcm.as_mut() else { return false };
     bcm.registry = true;
+    bcm.settle_restored();
     let num = |k: &str| extra.get(k).and_then(|v| v.as_u64()).map(|v| v as u32);
     if let (Some(h), Some(s)) = (num("next_handle"), num("next_surface")) {
         bcm.next_handle = h;
@@ -538,6 +544,8 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
     link.clock.store(m.instr_per_usec as u64, Ordering::Relaxed);
     let mut slow_windows = 0;
     let mut slow_steps: Vec<usize> = Vec::new();
+    // The title renderer's swap count, and the emulated time it last changed.
+    let mut swaps = (m.frames_presented, m.mem.usec.wrapping_sub(TITLE_IDLE_USEC));
     while !link.quit.load(Ordering::Relaxed) {
         if link.paused.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(30));
@@ -561,10 +569,21 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
             failed = true;
             break;
         }
+        if m.frames_presented != swaps.0 {
+            swaps = (m.frames_presented, m.mem.usec);
+        }
         if last_fb.elapsed() >= Duration::from_micros(16_600) {
             last_fb = Instant::now();
             if let Some(b) = m.mem.bcm.as_ref() {
-                read_framebuffer(b, FB_FRONT, &mut fb);
+                // A title RetailOS launched draws with the machine's own GL renderer: show its
+                // frames while it is presenting them, and the BCM's again once it stops.
+                if m.title_gl && m.mem.usec.wrapping_sub(swaps.1) < TITLE_IDLE_USEC {
+                    for (px, rgb) in fb.chunks_exact_mut(4).zip(m.framebuffer.chunks_exact(3)) {
+                        px.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                    }
+                } else {
+                    read_framebuffer(b, FB_FRONT, &mut fb);
+                }
                 seq += 1;
                 let mut f = link.frame.lock().unwrap();
                 f.rgba.copy_from_slice(&fb);

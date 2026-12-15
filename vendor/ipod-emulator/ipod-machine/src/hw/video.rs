@@ -406,6 +406,9 @@ impl Bcm {
     }
 
     pub(crate) fn write16(&mut self, off: u32, val: u16, _high: bool) {
+        if false {
+            eprintln!("BCMW off {:x} val {:04x} wr {:x}", off, val, self.wr_addr);
+        }
         match off & 0x7_0000 {
             0x0_0000 | 0x4_0000 => {
                 self.mem.insert(self.wr_addr, val);
@@ -465,12 +468,66 @@ impl Bcm {
             self.mem.insert(BCMA_STATUS, 1);
             if self.registry {
                 self.publish_registry();
+                self.game_ring_doorbell();
             }
         }
         // The host pushing its ring write pointer is the doorbell — `FUN_00288800` writes the
         // 16-byte block at record `+0x20`, and the first halfword of it IS the pointer.
         if self.registry && addr == REG_BASE + REG_REC2 + 0x20 {
             self.gencmd_pump();
+        }
+        if self.registry && addr == BCMA_HANDSHAKE + 2 {
+            self.mode_handshake();
+        }
+    }
+
+    /// Stand in for the renderer RetailOS boots on the co-processor while a game runs.
+    ///
+    /// When a game starts, RetailOS stops the co-processor's firmware, uploads its own renderer and
+    /// boots it the same way (`0x10000400 = 0xa5a50002`). It then reads three words at
+    /// `0xc0000000`: the renderer's status block, its own block and a 0x6000-byte command ring,
+    /// and streams each record into the ring, publishing its write pointer at own block `+4` and
+    /// ringing `0x10000400` again; it waits for room by reading the renderer's read pointer at
+    /// status block `+4` (`FUN_0027eefc`), and for a fence through status block `+0`. The model
+    /// draws nothing from the ring — the game's GL calls never reach it, see
+    /// `Machine::adopt_title_gl` — so it publishes the three addresses and takes every record as
+    /// read, and every fence as passed, the moment the bell rings.
+    fn game_ring_doorbell(&mut self) {
+        self.set32(GAME_RING_DESC, GAME_RING_STATUS);
+        self.set32(GAME_RING_DESC + 4, GAME_RING_HOST);
+        self.set32(GAME_RING_DESC + 8, GAME_RING);
+        let written = self.get32(GAME_RING_HOST + 4);
+        self.set32(GAME_RING_STATUS + 4, written);
+        // Status word 0 is the last fence the renderer finished. RetailOS numbers fences upward
+        // from 1, waits on one by polling this until it is no longer below it, and before its
+        // counter wraps waits on 0xffffffff itself (`FUN_0027edfc`, `FUN_0027f554`). Everything
+        // here is finished as soon as it is sent, so every fence is.
+        self.set32(GAME_RING_STATUS, u32::MAX);
+    }
+
+    /// Answer RetailOS's request to change the co-processor's mode.
+    ///
+    /// `FUN_002892d4` switches between four modes over the word at internal `0x1f0`, whose high
+    /// half is always `0xa5a5`: to leave mode 1 for mode 3 it writes `0xa5a50001` and waits for
+    /// `0xa5a50002`; to go from 3 back to 1 it writes `0` and waits for `0xa5a50000`; and to go
+    /// from 3 to 0, which it does when a game starts, it writes nothing and waits for
+    /// `0xa5a50000`. So the running firmware rests at `0xa5a50000` and answers the two writes.
+    /// Without this a game's launch waits forever on its splash screen.
+    fn mode_handshake(&mut self) {
+        match self.get32(BCMA_HANDSHAKE) {
+            0xa5a5_0001 => self.set32(BCMA_HANDSHAKE, 0xa5a5_0002),
+            0 => self.set32(BCMA_HANDSHAKE, VC_IDLE),
+            _ => {}
+        }
+    }
+
+    /// Bring a restored co-processor up to this model: a snapshot taken before the mode
+    /// handshake was modelled has the firmware running with nothing at `0x1f0`. Call it once
+    /// `registry` is set; nothing else leaves `0` there, since a host write of `0` is answered
+    /// at once.
+    pub fn settle_restored(&mut self) {
+        if self.registry && self.get32(BCMA_HANDSHAKE) == 0 {
+            self.set32(BCMA_HANDSHAKE, VC_IDLE);
         }
     }
 
@@ -505,6 +562,7 @@ impl Bcm {
     pub fn publish_registry(&mut self) {
         self.set32(BCMA_COMMAND, 1); // "firmware up" — FUN_00288058 requires exactly 1
         self.set32(BCMA_STATUS, REG_BASE); // the directory pointer; non-zero, 4-aligned
+        self.set32(BCMA_HANDSHAKE, VC_IDLE); // running, and not asked to change mode
         for i in 0..8u32 {
             self.mem
                 .insert(REG_BASE + i * 2, if i == 0 { REG_REC2 as u16 } else { 0 });
