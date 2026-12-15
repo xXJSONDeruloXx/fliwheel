@@ -286,7 +286,7 @@ function toggleWheelMode() {
   const next = touchMode() ? "press" : "touch";
   if (APP) { current.wheel = next; fetch("/api/game-settings", { method: "POST", body: JSON.stringify({ id: current.id, wheel: next }) }); }
   else localStorage["wheel:" + current.id] = next;
-  showMode(); toast(next === "touch" ? "Wheel: Touch (finger position)" : "Wheel: Press (buttons and scrolling)");
+  showMode(); toast(next === "touch" ? "Wheel: Touch (finger position; the D-pad touches)" : "Wheel: Press (buttons and scrolling)");
   syncScreens();
 }
 // Dual-screen handhelds: the game page and the wheel page on the other screen each keep
@@ -1312,7 +1312,32 @@ function hold(name, down) {
   const up = () => { if (!held.has(name)) { send({ k: name, d: false }); wheel.classList.toggle("pressed-" + (CLASS[name] || "none"), false); } };
   if (left > 0) setTimeout(up, left); else up();
 }
-function releaseAll() { for (const n of [...held.keys()]) hold(n, false); }
+function releaseAll() { for (const n of [...held.keys()]) hold(n, false); for (const n of [...touchHeld]) dirTouch(n, false); }
+// Touch mode: the D-pad, the left stick and the arrow keys rest a finger on that side of
+// the wheel instead of clicking its button, refreshed while held as a finger is. Games that
+// steer by touch need it: Bomberman and Lode Runner, and Sonic's control scheme B, which
+// runs on a touch of either side and jumps on a click of it.
+const TOUCH_DIRS = { menu: [0, -1], play: [0, 1], left: [-1, 0], right: [1, 0] };
+const touchHeld = new Set();
+let touchTimer = null;
+function dirTouch(name, down) {
+  if (down === touchHeld.has(name)) return;
+  if (down) { touchHeld.add(name); haptic("tick"); } else touchHeld.delete(name);
+  const report = () => {
+    let x = 0, y = 0;
+    for (const n of touchHeld) { x += TOUCH_DIRS[n][0]; y += TOUCH_DIRS[n][1]; }
+    if (x || y) send({ t: touchPos(Math.atan2(y, x) * 180 / Math.PI) });
+  };
+  if (touchHeld.size) {
+    report();
+    if (!touchTimer) touchTimer = setInterval(report, 60);
+  } else {
+    clearInterval(touchTimer); touchTimer = null;
+    send({ tu: 1 });
+  }
+}
+const TOUCH_KEYS = { ArrowUp: "menu", ArrowDown: "play", ArrowLeft: "left", ArrowRight: "right" };
+function touchesDirs() { return mode === "game" && touchMode() && !isFirmware(); }
 // Apple's firmware scrolls a row per eight detents and ignores a short nudge, so a key or
 // button turn there is exactly one row (4 units of 7.5 degrees).
 function isFirmware() { return !!(current && current.firmware); }
@@ -1356,6 +1381,7 @@ addEventListener("keydown", (e) => {
   if (name === "rewind") { timeCtl("rw", true); return; }
   if (name === "fast") { timeCtl("ff", true); return; }
   if (name === "quick_save" || name === "quick_load") { stateOp(name === "quick_save" ? "save" : "load", 0); return; }
+  if (touchesDirs() && TOUCH_KEYS[e.key]) { dirTouch(TOUCH_KEYS[e.key], true); return; }
   hold(name, true);
 });
 addEventListener("keyup", (e) => {
@@ -1363,6 +1389,7 @@ addEventListener("keyup", (e) => {
   const name = bindingFor(e.key);
   if (name === "rewind") { timeCtl("rw", false); return; }
   if (name === "fast") { timeCtl("ff", false); return; }
+  if (TOUCH_KEYS[e.key] && touchHeld.has(TOUCH_KEYS[e.key])) { dirTouch(TOUCH_KEYS[e.key], false); return; }
   if (name === "pause" && !APP) hold("menu", false);
   else if (name && CLASS[name] !== undefined || name === "action") hold(name, false);
 });
@@ -1443,12 +1470,20 @@ function padLoop() {
         }
         if (!!pressed[3] !== !!padPrev[3]) hold("play", !!pressed[3]);
       }
+      const touches = touchesDirs();
+      const dir = (i) => i === "12" || i === "13" || i === "14" || i === "15";
       for (const i in PAD) {
         if (fw && (i === "12" || i === "13")) continue;
         const want = !!pressed[i];
-        const other = Object.keys(PAD).some((j) => j !== i && PAD[j] === PAD[i] && pressed[j]);
+        if (touches && dir(i)) {
+          if (want !== !!padPrev[i]) dirTouch(PAD[i], want);
+          continue;
+        }
+        const other = Object.keys(PAD).some((j) => j !== i && PAD[j] === PAD[i] && pressed[j] && !(touches && dir(j)));
         if (want !== !!padPrev[i] && !other) hold(PAD[i], want);
       }
+      // With the D-pad touching, Y clicks Play.
+      if (touches && !!pressed[3] !== !!padPrev[3]) hold("play", !!pressed[3]);
       for (const [i, dir] of [[4, -1], [5, 1]]) {
         if (edge(i)) { turn(dir); padRepeat[i] = now + 300; }
         else if (pressed[i] && now > (padRepeat[i] || 0)) { turn(dir); padRepeat[i] = now + 90; }

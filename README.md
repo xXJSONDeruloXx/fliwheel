@@ -39,7 +39,8 @@ ships no games and no keys: you bring the copies you own.
 - **Playing:** an on-screen click wheel (drag to turn, tap its buttons), the
   keyboard (Enter select, Backspace menu, arrows, Q/E turn, Esc pause menu) or a
   controller (A select, B menu, D-pad, shoulders or the right stick turn the
-  wheel, Start pauses). Housings: the iPod's white and black, every iPod nano
+  wheel, Start pauses). In Touch mode the D-pad and the arrows touch that side
+  of the wheel instead of clicking it, and Y is Play. Housings: the iPod's white and black, every iPod nano
   colour from the first generation to the seventh, or the screen alone. The
   pause menu and the device sleeping pause the game and its sound.
 - **Updates:** the app checks GitHub for a newer release and offers it in the
