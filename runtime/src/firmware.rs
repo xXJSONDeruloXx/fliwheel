@@ -129,8 +129,17 @@ fn placeholder_app() -> EApp {
 /// Held by a running machine until it has parked, so the next one opens the drive after it.
 static RUNNING: Mutex<()> = Mutex::new(());
 
-pub fn build(drive: &Path) -> Result<Booted, String> {
+pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, String> {
     drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    // With no machine on the drive: a game added now is listed only by a fresh boot.
+    match crate::drive_games::install(drive, 512, 1, games) {
+        Ok(added) if !added.is_empty() => {
+            info!("firmware: added {} to the drive; booting afresh", added.join(", "));
+            forget_parked(drive);
+        }
+        Ok(_) => {}
+        Err(e) => warn!("firmware: could not copy the library to the drive: {e}"),
+    }
     let app = placeholder_app();
     let mut m = Machine::new(&app, RAM_BASE, RAM_SIZE);
     m.mem.second_core = true;

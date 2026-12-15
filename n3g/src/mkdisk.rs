@@ -8,7 +8,9 @@
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
-const BS: usize = 4096;
+/// The block the partition table and the data volume count in.
+pub const BLOCK: usize = 4096;
+const BS: usize = BLOCK;
 
 fn put16(b: &mut [u8], o: usize, v: u16) {
     b[o..o + 2].copy_from_slice(&v.to_le_bytes());

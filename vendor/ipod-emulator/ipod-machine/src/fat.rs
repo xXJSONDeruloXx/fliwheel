@@ -71,17 +71,49 @@ impl Fat32 {
     /// Takes the **first** partition whose type is `0x0b` or `0x0c`, which on an iPod is the data
     /// partition; partition 0 is Apple's firmware partition and is not a filesystem at all.
     pub fn open(image: &Path) -> Result<Fat32, String> {
-        Self::open_inner(image, true)
+        Self::open_inner(image, true, 512)
     }
 
     /// The same, read-only — which is not merely politeness. The reference drives are `chmod 444`
     /// on purpose, so a read-write open **fails outright** on exactly the images most worth
     /// reading, and reading is what most callers want.
     pub fn open_ro(image: &Path) -> Result<Fat32, String> {
-        Self::open_inner(image, false)
+        Self::open_inner(image, false, 512)
     }
 
-    fn open_inner(image: &Path, write: bool) -> Result<Fat32, String> {
+    /// [`Fat32::open`] for a drive whose partition table counts in `block`-byte blocks rather
+    /// than 512-byte sectors: the nano 3G's NAND drive uses 4 096.
+    pub fn open_blocks(image: &Path, block: u64) -> Result<Fat32, String> {
+        Self::open_inner(image, true, block)
+    }
+
+    /// The bytes one cluster holds: every file and directory takes a whole number of them.
+    pub fn cluster_size(&self) -> u64 {
+        self.cluster_bytes() as u64
+    }
+
+    /// How many clusters are free, counted from the FAT.
+    pub fn free_clusters(&mut self) -> Result<u64, String> {
+        const BLOCK: usize = 64 * 1024;
+        let last = self.total_clusters + 2;
+        let (mut c, mut free) = (2u32, 0u64);
+        while c < last {
+            let at =
+                self.base + (self.reserved as u64 * self.bytes_per_sector as u64) + c as u64 * 4;
+            let want = (BLOCK / 4).min((last - c) as usize);
+            let block = self.read_at(at, want * 4)?;
+            free += block.chunks_exact(4).filter(|e| le32(e, 0) & 0x0fff_ffff == 0).count() as u64;
+            c += want as u32;
+        }
+        Ok(free)
+    }
+
+    /// Whether `dir` holds an entry called `name` (compared as FAT does, ignoring case).
+    pub fn exists(&mut self, dir: u32, name: &str) -> Result<bool, String> {
+        Ok(self.find(dir, name)?.is_some())
+    }
+
+    fn open_inner(image: &Path, write: bool, block: u64) -> Result<Fat32, String> {
         let mut file = std::fs::OpenOptions::new()
             .read(true)
             .write(write)
@@ -96,7 +128,7 @@ impl Fat32 {
         for i in 0..4 {
             let e = &mbr[446 + i * 16..446 + i * 16 + 16];
             if matches!(e[4], 0x0b | 0x0c) {
-                base = Some(le32(e, 8) as u64 * 512);
+                base = Some(le32(e, 8) as u64 * block);
                 break;
             }
         }

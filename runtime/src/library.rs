@@ -24,7 +24,7 @@ pub struct Game {
     pub source: String,
 }
 
-fn manifest_string(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn manifest_string(path: &Path, key: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let marker = format!("<key>{key}</key>");
     let value = text.split_once(&marker)?.1;

@@ -14778,6 +14778,15 @@ pub fn executable_unlocked(exe_path: &Path) -> bool {
     fairplay::is_plaintext(&exe) || fairplay::decrypt_executable(exe_path, &exe).is_ok()
 }
 
+/// The executable at `exe_path` as plaintext: as it is, or decrypted with the user's keys.
+pub fn plaintext_executable(exe_path: &Path) -> Result<Vec<u8>, String> {
+    let exe = fs::read(exe_path).map_err(|e| format!("{}: {e}", exe_path.display()))?;
+    if fairplay::is_plaintext(&exe) {
+        return Ok(exe);
+    }
+    fairplay::decrypt_executable(exe_path, &exe)
+}
+
 /// Parse key-file text and keep only well-formed `account` and `content` lines.
 pub fn valid_key_lines(text: &str) -> Vec<String> {
     fairplay::valid_key_lines(text)

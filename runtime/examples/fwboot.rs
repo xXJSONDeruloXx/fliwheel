@@ -1,10 +1,13 @@
 //! Boot RetailOS headless and save screenshots: `fwboot DATA_DIR OUT_DIR [script]`.
+//! FWBOOT_LIBRARY names a games folder to put on the drive before it boots; FWBOOT_NANO=1 runs
+//! the nano 3G.
 //! The script is `;`-separated: `wait SECS`, `shot NAME`, `press BUTTON`, `turn STEPS`, `spin STEPS`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use fliwheel_runtime::firmware::{self, FB_H, FB_W};
+use fliwheel_runtime::nano3g;
 use ipod_machine::WheelEvent;
 
 fn main() {
@@ -13,17 +16,32 @@ fn main() {
     let out = std::path::PathBuf::from(&args[1]);
     let script = args.get(2).cloned().unwrap_or_else(|| "wait 20; shot boot".into());
     std::fs::create_dir_all(&out).unwrap();
-    let dir = firmware::dir(&data);
-    let drive = firmware::prepare(&dir, |url| {
+    let fetch = |url: &str| {
         let o = std::process::Command::new("curl").args(["-sSfL", url]).output().map_err(|e| e.to_string())?;
         if o.status.success() { Ok(o.stdout) } else { Err(String::from_utf8_lossy(&o.stderr).into()) }
-    })
-    .expect("prepare");
-    let booted = firmware::build(&drive).expect("build");
-    println!("resumed: {}", booted.resumed);
+    };
+    // FWBOOT_LIBRARY: a games folder to copy onto the drive first, as the app does with its library.
+    let games = std::env::var_os("FWBOOT_LIBRARY")
+        .map(|f| fliwheel_runtime::library::scan(&[std::path::PathBuf::from(f)]))
+        .unwrap_or_default();
+    // FWBOOT_NANO=1: the nano 3G (its decrypted OS in DATA_DIR/firmware-nano3g) instead of the 5.5G.
+    let nano = std::env::var("FWBOOT_NANO").is_ok_and(|v| v == "1");
+    let (w, h) = if nano { (nano3g::FB_W, nano3g::FB_H) } else { (FB_W, FB_H) };
     let link = firmware::Link::new();
     let l2 = link.clone();
-    let t = std::thread::spawn(move || firmware::run(booted, &drive, l2));
+    let t = if nano {
+        let dir = nano3g::dir(&data);
+        let (drive, osos) = nano3g::prepare(&dir, &[], fetch).expect("prepare");
+        let booted = nano3g::build(&drive, osos, &games).expect("build");
+        println!("resumed: {}", booted.resumed);
+        std::thread::spawn(move || nano3g::run(booted, &drive, l2))
+    } else {
+        let dir = firmware::dir(&data);
+        let drive = firmware::prepare(&dir, fetch).expect("prepare");
+        let booted = firmware::build(&drive, &games).expect("build");
+        println!("resumed: {}", booted.resumed);
+        std::thread::spawn(move || firmware::run(booted, &drive, l2))
+    };
     let t0 = std::time::Instant::now();
     for cmd in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let (verb, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
@@ -32,7 +50,7 @@ fn main() {
             "shot" => {
                 let (_, rgba) = link.frame_since(u64::MAX).unwrap();
                 let rgb: Vec<u8> = rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-                std::fs::write(out.join(format!("{arg}.png")), ipod_machine::png::encode(&rgb, FB_W, FB_H)).unwrap();
+                std::fs::write(out.join(format!("{arg}.png")), ipod_machine::png::encode(&rgb, w, h)).unwrap();
                 println!("{:6.1}s shot {arg} speed {}%", t0.elapsed().as_secs_f64(), link.speed.load(Ordering::Relaxed));
             }
             "press" => {

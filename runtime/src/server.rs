@@ -106,7 +106,7 @@ fn start_firmware(shared: &Arc<Shared>, id: &str, cold: bool) -> Result<String, 
     let spawned = if nano {
         let dir = nano3g::dir(&shared.opts.data_dir);
         let (drive, osos) = nano3g::prepare(&dir, &shared.folders(), nano3g::download)?;
-        let booted = nano3g::build(&drive, osos)?;
+        let booted = nano3g::build(&drive, osos, &shared.games.read().unwrap().clone())?;
         if shared.stops.load(Ordering::SeqCst) != stops_at_start {
             return Err("cancelled".into());
         }
@@ -117,7 +117,7 @@ fn start_firmware(shared: &Arc<Shared>, id: &str, cold: bool) -> Result<String, 
     } else {
         let dir = firmware::dir(&shared.opts.data_dir);
         let drive = firmware::prepare(&dir, firmware::download)?;
-        let booted = firmware::build(&drive)?;
+        let booted = firmware::build(&drive, &shared.games.read().unwrap().clone())?;
         if shared.stops.load(Ordering::SeqCst) != stops_at_start {
             return Err("cancelled".into());
         }

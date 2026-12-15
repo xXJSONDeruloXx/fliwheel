@@ -38,8 +38,8 @@ const STEPS_PER_ROW: i32 = 8;
 /// A cold boot runs unpaced until the player first touches the wheel or the iPod has been up
 /// this long: Apple's boot is a long logo, and nobody needs to watch it in real time.
 const BOOT_TURBO_SECS: f64 = 20.0;
-/// The data volume's size.
-const DATA_MB: u32 = 512;
+/// The data volume's size: about what the 8 GB nano 3G offers, enough for the whole game catalogue.
+const DATA_MB: u32 = 7_600;
 
 /// Where nano 3G firmware mode keeps the IPSW, the OS and the drive.
 pub fn dir(data_dir: &Path) -> PathBuf {
@@ -202,8 +202,17 @@ fn set_clock(m: &mut Machine) {
 }
 
 /// Build the nano and either resume the parked session or boot RetailOS from its entry.
-pub fn build(drive: &Path, osos: Vec<u8>) -> Result<Booted, String> {
+pub fn build(drive: &Path, osos: Vec<u8>, games: &[crate::library::Game]) -> Result<Booted, String> {
     drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    // With no machine on the drive: a game added now is listed only by a fresh boot.
+    match crate::drive_games::install(drive, n3g::mkdisk::BLOCK as u64, 2, games) {
+        Ok(added) if !added.is_empty() => {
+            info!("nano 3G: added {} to the drive; booting afresh", added.join(", "));
+            let _ = std::fs::remove_file(park_path(drive));
+        }
+        Ok(_) => {}
+        Err(e) => warn!("nano 3G: could not copy the library to the drive: {e}"),
+    }
     let mut m = cold(drive, &osos)?;
     // Resume where the last session parked, then forget the restore point: from here on the
     // drive moves on, and a stale snapshot must never be paired with a newer drive.
