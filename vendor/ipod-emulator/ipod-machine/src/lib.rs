@@ -4526,6 +4526,8 @@ pub struct Machine {
     /// Whether a RetailOS-loaded title draws with this machine's renderer: its frames are in
     /// `framebuffer` and `frames_presented` counts them, not the BCM.
     pub title_gl: bool,
+    /// The co-processor's reload count when the last title was adopted (see [`Machine::title_running`]).
+    title_reloads: u32,
     /// `(pc, regs)` for each breakpoint hit.
     pub break_log: Vec<(u32, [u32; 16])>,
     /// `--stop-at=ADDR[:N]` — halt the machine the Nth time the PC reaches ADDR.
@@ -5188,6 +5190,7 @@ impl Machine {
             reply_posted: None,
             title_pending: None,
             title_gl: false,
+            title_reloads: 0,
             stop_at: Vec::new(),
             retwatch: None,
             retwatch_log: Capped::new(4096),
@@ -11297,7 +11300,18 @@ impl Machine {
         self.clear_color = [0.0; 4];
         self.framebuffer.fill(0);
         self.title_gl = true;
+        self.title_reloads = self.mem.bcm.as_ref().map_or(0, |b| b.reloads);
         true
+    }
+
+    /// Whether a title RetailOS loaded is still running with this machine's renderer.
+    ///
+    /// Its GL state (the traps its imports point at, its textures, its matrices) lives on the
+    /// host and not in [`Machine::snapshot`], so a machine parked now would come back with the
+    /// title calling into nothing. RetailOS loads the co-processor twice per title: its renderer
+    /// right after the title is entered, and its own firmware again once the title has quit.
+    pub fn title_running(&self) -> bool {
+        self.title_gl && self.mem.bcm.as_ref().map_or(0, |b| b.reloads).wrapping_sub(self.title_reloads) < 2
     }
 
     pub fn snapshot(&self) -> Vec<u8> {

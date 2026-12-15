@@ -666,7 +666,12 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
             sim0 = m.mem.usec;
         }
     }
-    if !failed {
+    if !failed && m.title_running() {
+        // A game's drawing state is the host's and a snapshot cannot carry it (see
+        // `Machine::title_running`): the next start boots afresh, as after a battery pull.
+        info!("firmware: stopped during a game; the next start boots afresh");
+        forget_parked(drive);
+    } else if !failed {
         park(&m, drive);
         save_screen(&m, drive);
     }

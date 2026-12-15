@@ -54,6 +54,9 @@ pub struct Bcm {
     /// answer the RPC that follows. Off by default: with it off the co-processor is a memory and
     /// a protocol, which is what every published measurement was taken against.
     pub registry: bool,
+    /// How many times the host has stopped the co-processor to load a new image into it: once
+    /// when a game starts (its renderer) and once when it ends (the firmware again).
+    pub reloads: u32,
     /// A bounded sample of each opcode's payload, as `(opcode, bytes)`.
     ///
     /// **For deriving a layout that has never been measured.** research/12 §5's opcode table names
@@ -208,6 +211,7 @@ impl Bcm {
             pending: 0,
             rd_pending: 0,
             registry: false,
+            reloads: 0,
             gencmd: Vec::new(),
             gencmd_dropped: 0,
             next_handle: 1,
@@ -461,6 +465,11 @@ impl Bcm {
         // 0x10000c00 |= 1 : the host polls bit 0 after writing 0xC0000000.
         if addr & !2 == 0x1000_0c00 {
             let cur = self.mem.get(&0x1000_0c00).copied().unwrap_or(0);
+            // 0xC0000000 halts the co-processor for a new image. It arrives high half first, so
+            // the low half's write is the one that completes the word.
+            if addr == 0x1000_0c00 && self.get32(0x1000_0c00) == 0xc000_0000 {
+                self.reloads += 1;
+            }
             self.mem.insert(0x1000_0c00, cur | 1);
         }
         if addr & !2 == 0x1000_0400 {
