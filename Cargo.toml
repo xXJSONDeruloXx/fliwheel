@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "desktop", "runtime", "app/src-tauri"]
+members = ["core", "desktop", "runtime", "app/src-tauri", "n3g"]
 resolver = "2"
 exclude = ["vendor/armv4t_emu"]
 

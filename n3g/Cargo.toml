@@ -1,0 +1,16 @@
+[package]
+name = "n3g"
+version = "0.1.0"
+edition = "2021"
+description = "An iPod nano 3G (Samsung S5L8702) machine that runs Apple's RetailOS"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+armv4t_emu = { path = "../vendor/armv4t_emu" }
+log = { version = "0.4", features = ["std"] }
+
+[dev-dependencies]
+
+[[bin]]
+name = "n3g"
+path = "src/bin/n3g.rs"

@@ -36,3 +36,4 @@ docs/game_tests/*_decrypted_games.md
 
 # Extra build folders used while profiling and testing.
 /target-*/
+/target-*

@@ -889,28 +889,16 @@ impl Cpu {
                 let cm = inst.extract(0, 4);
 
                 if d == 0 {
-                    info!(
-                        "Writing {:010x?} to P{},C{},C{},{}, cpinfo {}, mode: {:?}",
-                        self.reg[rd],
-                        pn,
-                        cn,
-                        cm,
-                        cpopc,
-                        cpinf,
-                        self.mode()
-                    );
+                    let val = if rd == reg::PC { pc.wrapping_add(12) } else { self.reg[rd] };
+                    mmu.coproc(true, pn, cpopc, cn, cm, cpinf, val);
                 } else {
-                    info!(
-                        "Reading to R{} from P{},C{},C{},{}, cpinfo {}, mode: {:?}",
-                        rd,
-                        pn,
-                        cn,
-                        cm,
-                        cpopc,
-                        cpinf,
-                        self.mode()
-                    );
-                    self.reg[rd] = 0;
+                    let val = mmu.coproc(false, pn, cpopc, cn, cm, cpinf, 0);
+                    if rd == reg::PC {
+                        // MRC to r15 sets the flags from the top nibble.
+                        self.reg[reg::CPSR] = (self.reg[reg::CPSR] & 0x0fff_ffff) | (val & 0xf000_0000);
+                    } else {
+                        self.reg[rd] = val;
+                    }
                 }
             }
             Undefined => return false,

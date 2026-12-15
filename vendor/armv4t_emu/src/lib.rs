@@ -122,6 +122,12 @@ pub trait Memory {
     fn x32(&mut self, addr: u32) -> u32 {
         self.r32(addr)
     }
+
+    /// An `MCR` (`write`) or `MRC` to coprocessor `cp`; a read returns the value. The default
+    /// has no coprocessors: writes are dropped and reads give 0.
+    fn coproc(&mut self, _write: bool, _cp: u32, _op1: u32, _crn: u32, _crm: u32, _op2: u32, _val: u32) -> u32 {
+        0
+    }
 }
 
 /// An emulated CPU which implements the ARMv4T instruction set.
@@ -133,6 +139,8 @@ pub struct Cpu {
     /// Set when the last instruction was the ARM semihosting call
     /// `SWI 0x123456`; the host services it and clears the flag.
     pub semihost: bool,
+    /// Where the exception vectors live: 0, or 0xffff0000 for an ARM9's high vectors.
+    pub vector_base: u32,
     /// Disassembler
     #[cfg(feature = "advanced_disasm")]
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -163,6 +171,7 @@ impl Cpu {
         let mut cpu = Cpu {
             reg: RegFile::new_empty(),
             semihost: false,
+            vector_base: 0,
             #[cfg(feature = "advanced_disasm")]
             cs: Some(
                 Capstone::new()
@@ -233,7 +242,7 @@ impl Cpu {
         self.reg.set(new_bank, reg::LR, new_lr);
         self.reg.set(new_bank, reg::SPSR, cpsr);
 
-        self.reg.set(0, reg::PC, exc.address());
+        self.reg.set(0, reg::PC, self.vector_base.wrapping_add(exc.address()));
         #[allow(clippy::identity_op)]
         let new_cpsr =
             (new_mode.bits() as u32) |

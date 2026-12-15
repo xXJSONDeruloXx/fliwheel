@@ -63,4 +63,9 @@ impl<T: Memory> Memory for AlignmentWrapper<'_, T> {
     fn x32(&mut self, addr: u32) -> u32 {
         self.0.x32(addr)
     }
+
+    #[inline(always)]
+    fn coproc(&mut self, write: bool, cp: u32, op1: u32, crn: u32, crm: u32, op2: u32, val: u32) -> u32 {
+        self.0.coproc(write, cp, op1, crn, crm, op2, val)
+    }
 }
