@@ -13,6 +13,7 @@ dialog = ["rfd"]
 [dependencies]
 fliwheel-core = { path = "../core/" }
 ipod-machine = { path = "../vendor/ipod-emulator/ipod-machine" }
+n3g = { path = "../n3g" }
 arm7tdmi = { path = "../vendor/ipod-emulator/arm7tdmi" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

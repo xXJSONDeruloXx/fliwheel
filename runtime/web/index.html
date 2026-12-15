@@ -885,7 +885,7 @@ function foldersScreen() {
 }
 // The games proper: the list also carries Apple's firmware, which has its own row.
 function realGames() { return games.filter((g) => !g.firmware); }
-function firmwareEntry() { return games.find((g) => g.firmware); }
+function firmwareEntries() { return games.filter((g) => g.firmware); }
 function mainScreen() {
   const playable = () => realGames().filter((g) => g.locked.length < g.p.length);
   const recent = () => realGames().filter((g) => g.last).sort((a, b) => b.last - a.last).slice(0, 12);
@@ -898,15 +898,14 @@ function mainScreen() {
         const list = playable();
         if (list.length) { const g = list[Math.floor(Math.random() * list.length)]; plat[g.id] = g.p.find((p) => !g.locked.includes(p)) || plat[g.id]; playGame(g); }
       } });
-      const fw = firmwareEntry();
-      if (fw) rows.push({ label: "iPod Firmware", game: fw, act: () => playGame(fw), play: () => playGame(fw) });
+      for (const fw of firmwareEntries()) rows.push({ label: fw.title, game: fw, act: () => playGame(fw), play: () => playGame(fw) });
       rows.push({ label: "Settings", go: settingsScreen });
       return rows;
     },
     side: (it) => {
       const last = recent()[0];
       if (it && it.label === "Recently Played" && last) return gameSide({ game: last, hint: true });
-      if (it && it.game) return { url: `/art/${encodeURIComponent(it.game.id)}${it.game.art_v ? '?v=' + it.game.art_v : ''}`, caption: "Apple's iPod software", small: "RetailOS 1.3 · 5.5G" };
+      if (it && it.game) return { url: `/art/${encodeURIComponent(it.game.id)}${it.game.art_v ? '?v=' + it.game.art_v : ''}`, caption: it.game.caption || "Apple's iPod software", small: it.game.small || "" };
       return { logo: it && it.label === "Settings" ? "Settings" : "fliwheel" };
     },
   };

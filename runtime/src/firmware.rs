@@ -99,7 +99,7 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
 
 /// The 8 GiB drive is almost all holes. ext4 and f2fs leave a `set_len` sparse by themselves;
 /// NTFS needs the file flagged first or it reserves all 8 GiB.
-fn make_sparse(path: &Path) -> Result<(), String> {
+pub(crate) fn make_sparse(path: &Path) -> Result<(), String> {
     std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(windows)]
     {
@@ -454,8 +454,21 @@ impl Link {
         }
     }
 
+    /// Every wheel event queued so far, for a machine that schedules them itself (the nano 3G).
+    pub(crate) fn take_events(&self) -> Vec<WheelEvent> {
+        self.events.lock().unwrap().drain(..).collect()
+    }
+
+    /// Show a new RGBA frame.
+    pub(crate) fn publish(&self, rgba: &[u8], backlight: u8) {
+        let mut f = self.frame.lock().unwrap();
+        f.rgba.copy_from_slice(rgba);
+        f.seq += 1;
+        f.backlight = backlight;
+    }
+
     /// Lift a finger that has not turned the wheel for a moment.
-    fn lift_idle_finger(&self) {
+    pub(crate) fn lift_idle_finger(&self) {
         let mut t = self.touch.lock().unwrap();
         if t.since.is_some_and(|s| s.elapsed() > Duration::from_millis(250)) {
             t.since = None;

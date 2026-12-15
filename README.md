@@ -71,6 +71,13 @@ ships no games and no keys: you bring the copies you own.
   picks up where you left it, and its clock follows the computer's. It runs on
   the machine from [ipod-emulator](https://github.com/siggifly/ipod-emulator),
   vendored in `vendor/ipod-emulator`; Settings can hide it.
+- **iPod nano Firmware:** the iPod nano 3G's RetailOS 1.1.3 on fliwheel's own
+  S5L8702 emulator (`n3g/`): its menus, Clocks, Calendars, Notes, Stopwatch and
+  the built-in iPod Quiz, Klondike and Vortex. Apple shipped this OS encrypted,
+  so it needs your own decrypted `osos-1.1.3.bin` (10,790,256 bytes) in a
+  library folder; the first start then downloads the nano's firmware bundle from
+  Apple (61 MB) for its drive. The first boot takes about 20 seconds; after that
+  quitting parks the nano like the 5.5G.
 - **Android:** full screen, the handheld's own buttons and sticks work, and on
   dual-screen handhelds the game shows on the top screen with the wheel on the
   bottom one. Copy games to

@@ -1525,6 +1525,7 @@ dependencies = [
  "fliwheel-core",
  "ipod-machine",
  "log",
+ "n3g",
  "rfd 0.15.1",
  "serde",
  "serde_json",
@@ -2882,7 +2883,9 @@ name = "n3g"
 version = "0.1.0"
 dependencies = [
  "armv4t_emu",
+ "bincode",
  "log",
+ "serde",
 ]
 
 [[package]]

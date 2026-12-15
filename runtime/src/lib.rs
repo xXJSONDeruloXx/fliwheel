@@ -15,6 +15,7 @@ pub mod db;
 pub mod firmware;
 pub mod ipg;
 pub mod library;
+pub mod nano3g;
 pub mod server;
 pub mod states;
 pub mod update;

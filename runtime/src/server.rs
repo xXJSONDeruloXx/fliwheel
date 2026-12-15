@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use crate::config::{self, GameSettings, Settings};
 use crate::db;
-use crate::firmware;
+use crate::{firmware, nano3g};
 use crate::library::{self, Game};
 use crate::states;
 
@@ -81,32 +81,56 @@ struct Session {
 
 /// The library entry that boots Apple's own firmware rather than a game.
 pub const FIRMWARE_ID: &str = "ipod-firmware";
+/// The same for the iPod nano (3rd generation).
+pub const NANO3G_ID: &str = "ipod-nano3g-firmware";
 
-fn start_firmware(shared: &Arc<Shared>, cold: bool) -> Result<String, String> {
+fn is_firmware(id: &str) -> bool {
+    id == FIRMWARE_ID || id == NANO3G_ID
+}
+
+fn start_firmware(shared: &Arc<Shared>, id: &str, cold: bool) -> Result<String, String> {
     let _starting = shared.starting.lock().unwrap();
     stop_session(shared);
+    let nano = id == NANO3G_ID;
     // Restart: forget the parked iPod (written just now by the stop) and boot it afresh.
     if cold {
-        firmware::forget_parked(&firmware::drive_path(&firmware::dir(&shared.opts.data_dir)));
+        if nano {
+            nano3g::forget_parked(&nano3g::dir(&shared.opts.data_dir));
+        } else {
+            firmware::forget_parked(&firmware::drive_path(&firmware::dir(&shared.opts.data_dir)));
+        }
     }
     let stops_at_start = shared.stops.load(Ordering::SeqCst);
-    let dir = firmware::dir(&shared.opts.data_dir);
-    let drive = firmware::prepare(&dir, firmware::download)?;
-    let booted = firmware::build(&drive)?;
-    if shared.stops.load(Ordering::SeqCst) != stops_at_start {
-        return Err("cancelled".into());
-    }
     let link = firmware::Link::new();
-    let stop = Arc::new(AtomicBool::new(false));
     let run_link = link.clone();
-    thread::Builder::new()
-        .name("ipod-firmware".into())
-        .stack_size(16 << 20)
-        .spawn(move || firmware::run(booted, &drive, run_link))
-        .map_err(|e| e.to_string())?;
-    let title = "iPod".to_string();
+    let spawned = if nano {
+        let dir = nano3g::dir(&shared.opts.data_dir);
+        let (drive, osos) = nano3g::prepare(&dir, &shared.folders(), nano3g::download)?;
+        let booted = nano3g::build(&drive, osos)?;
+        if shared.stops.load(Ordering::SeqCst) != stops_at_start {
+            return Err("cancelled".into());
+        }
+        thread::Builder::new()
+            .name("ipod-nano3g".into())
+            .stack_size(16 << 20)
+            .spawn(move || nano3g::run(booted, &drive, run_link))
+    } else {
+        let dir = firmware::dir(&shared.opts.data_dir);
+        let drive = firmware::prepare(&dir, firmware::download)?;
+        let booted = firmware::build(&drive)?;
+        if shared.stops.load(Ordering::SeqCst) != stops_at_start {
+            return Err("cancelled".into());
+        }
+        thread::Builder::new()
+            .name("ipod-firmware".into())
+            .stack_size(16 << 20)
+            .spawn(move || firmware::run(booted, &drive, run_link))
+    };
+    spawned.map_err(|e| e.to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let title = if nano { "iPod nano" } else { "iPod" }.to_string();
     *shared.session.lock().unwrap() = Some(Session {
-        id: FIRMWARE_ID.into(),
+        id: id.into(),
         platform: 1,
         title: title.clone(),
         stop: stop.clone(),
@@ -156,7 +180,7 @@ fn start_firmware(shared: &Arc<Shared>, cold: bool) -> Result<String, String> {
         }
         link.quit.store(true, Ordering::SeqCst);
     });
-    info!("started Apple's iPod firmware");
+    info!("started Apple's {title} firmware");
     Ok(title)
 }
 
@@ -288,8 +312,8 @@ fn stop_session(shared: &Shared) {
 }
 
 fn start_session(shared: &Arc<Shared>, id: &str, platform: u32) -> Result<String, String> {
-    if id == FIRMWARE_ID {
-        return start_firmware(shared, false);
+    if is_firmware(id) {
+        return start_firmware(shared, id, false);
     }
     let game = shared.game(id).ok_or_else(|| format!("no game {}", id))?;
     let platform = if game.platforms.contains(&platform) { platform } else { game.platforms[0] };
@@ -783,6 +807,36 @@ fn games_json(shared: &Shared) -> Value {
                     else { "Apple's own iPod software (RetailOS 1.3) on an emulated 5.5G iPod. The first start downloads it from Apple (6.5 MB)." },
             "plays": plays.get(FIRMWARE_ID).copied().unwrap_or(0),
             "last": last.get(FIRMWARE_ID).copied().unwrap_or(0),
+            "caption": "Apple's iPod software", "small": "RetailOS 1.3 · 5.5G",
+        }));
+        let dir = nano3g::dir(&shared.opts.data_dir);
+        let art_v = std::fs::metadata(dir.join("screen.png"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        const NANO: &str = "Apple's own iPod nano software (RetailOS 1.1.3) on an emulated iPod nano (3rd generation).";
+        let note = if nano3g::is_ready(&dir) {
+            NANO.to_string()
+        } else if nano3g::has_osos(&dir) {
+            format!("{NANO} The first start downloads its firmware partition from Apple (61 MB).")
+        } else {
+            format!(
+                "{NANO} It needs the decrypted {} from your own nano 3G (Apple only ships it encrypted), \
+                 in {} or a library folder; the first start then downloads the rest from Apple (61 MB).",
+                nano3g::OSOS,
+                dir.display()
+            )
+        };
+        list.push(json!({
+            "id": NANO3G_ID, "title": "iPod nano Firmware", "p": [2], "locked": [], "art_v": art_v,
+            "model": 2, "wheel": "press", "source": "firmware", "firmware": true,
+            "status": {"2": "playable"},
+            "note": note,
+            "plays": plays.get(NANO3G_ID).copied().unwrap_or(0),
+            "last": last.get(NANO3G_ID).copied().unwrap_or(0),
+            "caption": "Apple's iPod nano software", "small": "RetailOS 1.1.3 · nano 3G",
         }));
     }
     json!({"games": list, "ws": shared.ws_port})
@@ -1141,8 +1195,8 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                     Some(p) => p as u32,
                     None => shared.game(&id).map(|g| shared.resolved(&g).0).unwrap_or(1),
                 };
-                let started = if id == FIRMWARE_ID {
-                    start_firmware(&shared, v.get("cold").and_then(|x| x.as_bool()).unwrap_or(false))
+                let started = if is_firmware(&id) {
+                    start_firmware(&shared, &id, v.get("cold").and_then(|x| x.as_bool()).unwrap_or(false))
                 } else {
                     start_session(&shared, &id, p)
                 };
@@ -1203,6 +1257,13 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                 let id = percent_decode(&p[5..]);
                 if id == FIRMWARE_ID {
                     respond(req, 200, "image/png", firmware::art(&firmware::dir(&shared.opts.data_dir)));
+                    return;
+                }
+                if id == NANO3G_ID {
+                    match nano3g::art(&nano3g::dir(&shared.opts.data_dir)) {
+                        Some(png) => respond(req, 200, "image/png", png),
+                        None => respond(req, 404, "text/plain", b"no art".to_vec()),
+                    }
                     return;
                 }
                 match shared.game(&id).and_then(|g| std::fs::read(g.dir.join("iTunesArtwork")).ok()) {
