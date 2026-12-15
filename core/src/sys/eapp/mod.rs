@@ -12102,14 +12102,12 @@ impl Eapp {
         Some(path)
     }
 
-    /// `Audio:2(source, ...)`: play the source at the pitch (`#15`, a signed
-    /// offset in 1/1024ths of its rate: Peggle raises each peg hit a semitone
-    /// with -471, -439, -406 ...) and volume (`#13`, 0x7fff full) set for it.
+    /// `Audio:2(source, ...)`: play the source at the pitch (`#15`) and volume
+    /// (`#13`, 0x7fff full) set for it.
     fn play_generic_pcm_voice(&mut self, voice: u32) {
         let Some(path) = self.pcm_source_wav(voice) else { return };
         let field = |s: &Self, off: u32| s.audio_fields.get(&(voice, off)).copied();
-        let pitch = field(self, 0x20).map(|v| v as i32).filter(|v| (-1000..=4096).contains(v)).unwrap_or(0);
-        let rate = (1024 + pitch) as f32 / 1024.0;
+        let rate = field(self, 0x20).map_or(1.0, pcm_pitch_rate);
         let volume = field(self, 0x1c).map(|v| v.min(0x7fff)).unwrap_or(0x7fff) as f32 / 32767.0;
         info!(target: "EAPP_AUDIO", "pcm voice {} rate x{:.3} vol {:.2} -> {}", voice, rate, volume, path.display());
         self.queue_audio_event_with(AUDIO_EVENT_VOICE, voice, Some(path), rate, volume);
@@ -12153,10 +12151,12 @@ impl Eapp {
         if env_os("EAPP_AUDIO_EVENT_TRACE").is_some() {
             info!(
                 target: "EAPP_AUDIO",
-                "AudioEvent frame={} type={} index={} path={}",
+                "AudioEvent frame={} type={} index={} rate={} volume={} path={}",
                 self.frame_counter,
                 resource_type,
                 resource_index,
+                rate,
+                volume,
                 host_path
                     .as_deref()
                     .map(|path| path.display().to_string())
@@ -13751,6 +13751,25 @@ impl Eapp {
     }
 }
 
+/// Playback speed for a PCM source's `Audio:15` pitch.
+///
+/// The firmware takes the pitch in thousandths of the source's rate: 1000 is
+/// as recorded, and anything else is clamped to 500..=2000 (RetailOS 1.3 on
+/// the 5.5G at `0x1462d8`, the nano 3G's 1.1.3 at `0x810e68c`, both reached
+/// from the per-play voice setup that reads the descriptor's `+0x20`). Asphalt
+/// 4 plays every effect and voice at 1000 and sweeps its engines over 850 to
+/// 1300; iQuiz, Reversi and Wonder Blocks pass 1000 too.
+///
+/// Peggle, Bejeweled and most other titles pass 0 for an effect at its own
+/// speed, and Peggle climbs its peg hits a semitone at a time with small
+/// negative offsets (-471, -439, -406 ... 0, 59: steps of 2^(1/12) over a
+/// base of 1000). Those values stay offsets from 1000, as the games mean them.
+fn pcm_pitch_rate(pitch: u32) -> f32 {
+    let p = pitch as i32;
+    let milli = if (500..=2000).contains(&p) { p } else { (1000 + p).clamp(500, 2000) };
+    milli as f32 / 1000.0
+}
+
 fn texgen_verbose_enabled() -> bool {
     fliwheel_var_os("GL_TEXGEN_VERBOSE")
         .map(|v| v.to_string_lossy() == "1")
@@ -14920,10 +14939,24 @@ mod tests {
     use super::{
         decode_palette8, is_palette8_compressed_upload_call, live_gl_default_present_vflip,
         env_bool_or_default, matrix_helper_transform, orthographic_matrix,
-        ordinal45_resource_format, parse_holdem_sfx_bank, parse_vortex_sfx_bank, Eapp,
+        ordinal45_resource_format, parse_holdem_sfx_bank, parse_vortex_sfx_bank, pcm_pitch_rate, Eapp,
         EappInputState, GL_IDENTITY_MATRIX, GL_PALETTE8_R5_G6_B5_OES, GL_PALETTE8_RGBA8_OES,
         GL_TEXTURE_2D, GL_TEXTURE_RECTANGLE, TextureFormat,
     };
+
+    #[test]
+    fn pcm_pitch_is_thousandths_of_the_rate() {
+        // Asphalt 4: every effect at 1000, engines 850..1300.
+        assert_eq!(pcm_pitch_rate(1000), 1.0);
+        assert_eq!(pcm_pitch_rate(850), 0.85);
+        assert_eq!(pcm_pitch_rate(1300), 1.3);
+        // The firmware's clamp.
+        assert_eq!(pcm_pitch_rate(5000), 2.0);
+        // Peggle: 0 as recorded, then a ladder of offsets up to a semitone above.
+        assert_eq!(pcm_pitch_rate(0), 1.0);
+        assert_eq!(pcm_pitch_rate(-471i32 as u32), 0.529);
+        assert_eq!(pcm_pitch_rate(59), 1.059);
+    }
 
     #[test]
     fn title_async_gate_uses_fallback_when_override_is_absent() {
