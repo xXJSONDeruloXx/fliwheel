@@ -1253,8 +1253,9 @@ wheel.addEventListener("pointermove", (e) => {
   }
   if (!finger.rotating) return;
   if (mode === "game") {
-    // One wheel unit is 7.5 degrees; clockwise scrolls forward.
-    send({ w: d / 7.5 });
+    // One wheel unit is 7.5 degrees; clockwise scrolls forward. "f": the finger stays on the
+    // wheel until it lifts, as the firmware iPods need to scroll the way the real one does.
+    send({ w: d / 7.5, f: 1 });
   } else {
     finger.acc += d;
     while (finger.acc >= 18) { finger.acc -= 18; menuInput("turn", 1); }
@@ -1270,6 +1271,7 @@ function endFinger(e) {
   if (f.held) { pressButton(f.zone, false); return; }
   if (mode !== "game") wheel.classList.remove("pressed-" + CLASS[f.zone]);
   if (!f.rotating) { pressButton(f.zone, true); setTimeout(() => pressButton(f.zone, false), 90); }
+  else if (mode === "game") send({ tu: 1 });
 }
 wheel.addEventListener("pointerup", endFinger);
 wheel.addEventListener("pointercancel", endFinger);
@@ -1440,12 +1442,12 @@ function padLoop() {
           if (now - padTouchAt > 60) { send({ t: touchPos(ang) }); padTouchAt = now; }
         } else if (padAng !== null) {
           let d = ang - padAng; if (d > 180) d -= 360; if (d < -180) d += 360;
-          if (Math.abs(d) > 0.5) send({ w: d / 7.5 });
+          if (Math.abs(d) > 0.5) send({ w: d / 7.5, f: 1 });
         }
         padAng = ang;
       } else {
-        // The stick let go: lift the finger now in Touch mode.
-        if (padAng !== null && touchMode()) send({ tu: 1 });
+        // The stick let go: lift the finger now.
+        if (padAng !== null) send({ tu: 1 });
         padAng = null;
       }
     }

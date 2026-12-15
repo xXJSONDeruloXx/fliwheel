@@ -557,8 +557,12 @@ fn handle_input(shared: &Shared, msg: &str) {
         if let (Some(k), Some(d)) = (v.get("k").and_then(|k| k.as_str()), v.get("d").and_then(|d| d.as_bool())) {
             fw.button(k, d);
         }
+        // "f": the finger stays on the wheel until a "tu" lifts it.
         if let Some(w) = v.get("w").and_then(|w| w.as_f64()) {
-            fw.turn(w);
+            fw.turn_finger(w, v.get("f").is_some());
+        }
+        if v.get("tu").is_some() {
+            fw.lift();
         }
         if v.get("rw").is_some() || v.get("ff").is_some() {
             drop(guard);

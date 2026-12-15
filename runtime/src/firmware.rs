@@ -32,6 +32,10 @@ pub const IPSW: &str = "iPod_25.1.3.ipsw";
 const MIN_BUTTON_HOLD_USEC: u64 = 300_000;
 /// One rotation of backlog; deeper and a drag would arrive visibly late.
 const MAX_QUEUE: usize = 96;
+/// A finger that only turns (keys, a script) lifts this long after its last step.
+const FINGER_IDLE: Duration = Duration::from_millis(250);
+/// One the player rests on the wheel lifts when they say so, or after this if they never do.
+const HELD_FINGER_IDLE: Duration = Duration::from_secs(10);
 
 /// Where firmware mode keeps the IPSW and the drive.
 pub fn dir(data_dir: &Path) -> PathBuf {
@@ -449,8 +453,18 @@ impl Link {
     /// detents a turn, two per unit). Clockwise is positive. A finger lands on the wheel with
     /// the first step and lifts once the turning stops (see [`Link::lift_idle_finger`]).
     pub fn turn(&self, units: f64) {
+        self.turn_finger(units, false);
+    }
+
+    /// [`Link::turn`] by a finger that stays on the wheel until [`Link::lift`]: a drag on the
+    /// screen's wheel or a held stick. RetailOS only scrolls once a touch has moved about four
+    /// detents, and again after each change of direction, so a finger lifted at every pause
+    /// would lose that much of each small turn (a Tetris piece moved one column, a menu moved
+    /// one row) where the real iPod's resting finger loses it once.
+    pub fn turn_finger(&self, units: f64, held: bool) {
         let steps = {
             let mut t = self.touch.lock().unwrap();
+            t.held |= held;
             t.acc += units * 2.0;
             let n = t.acc.trunc();
             t.acc -= n;
@@ -482,12 +496,22 @@ impl Link {
         f.backlight = backlight;
     }
 
-    /// Lift a finger that has not turned the wheel for a moment.
+    /// Lift a finger that has not turned the wheel for a moment. One that the player is still
+    /// resting on the wheel waits for [`Link::lift`], or a long while if that never comes.
     pub(crate) fn lift_idle_finger(&self) {
+        let idle = if self.touch.lock().unwrap().held { HELD_FINGER_IDLE } else { FINGER_IDLE };
+        self.lift_after(idle);
+    }
+
+    /// The finger left the wheel.
+    pub fn lift(&self) {
+        self.lift_after(Duration::ZERO);
+    }
+
+    fn lift_after(&self, idle: Duration) {
         let mut t = self.touch.lock().unwrap();
-        if t.since.is_some_and(|s| s.elapsed() > Duration::from_millis(250)) {
-            t.since = None;
-            t.acc = 0.0;
+        if t.since.is_some_and(|s| s.elapsed() >= idle) {
+            *t = Finger::default();
             drop(t);
             self.push(WheelEvent::Release);
         }
@@ -497,7 +521,10 @@ impl Link {
 #[derive(Default)]
 struct Finger {
     acc: f64,
+    /// When it last moved; `None` while no finger is on the wheel.
     since: Option<Instant>,
+    /// It stays until [`Link::lift`].
+    held: bool,
 }
 
 /// Queue the wheel events that are due into the wheel's script, keeping each button held for
