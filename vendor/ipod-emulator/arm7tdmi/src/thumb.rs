@@ -391,14 +391,24 @@ fn push_pop(cpu: &mut Cpu, bus: &mut impl Bus, i: u32) {
     let extra = bit(i, 8); // LR on push, PC on pop
     let list = i & 0xFF;
 
-    let mut regs: Vec<usize> = (0..8).filter(|r| bit(list, *r as u32)).collect();
+    // A fixed array, not a `Vec`, for the same reason as ARM-state LDM/STM.
+    let mut buf = [0usize; 9];
+    let mut n = 0;
+    for r in 0..8 {
+        if bit(list, r as u32) {
+            buf[n] = r;
+            n += 1;
+        }
+    }
     let mut sp = cpu.read_reg(13);
 
     if load {
         if extra {
-            regs.push(15);
+            buf[n] = 15;
+            n += 1;
         }
-        for &r in &regs {
+        let regs = &buf[..n];
+        for &r in regs {
             let v = bus.read32(sp);
             if r == 15 {
                 // ARMv4T pops into PC without interworking — bit 0 is simply discarded.
@@ -411,13 +421,15 @@ fn push_pop(cpu: &mut Cpu, bus: &mut impl Bus, i: u32) {
         }
     } else {
         if extra {
-            regs.push(14);
+            buf[n] = 14;
+            n += 1;
         }
+        let regs = &buf[..n];
         // Descending: reserve the space first, then fill upward so the lowest register
         // still lands at the lowest address.
         sp = sp.wrapping_sub(4 * regs.len() as u32);
         let mut addr = sp;
-        for &r in &regs {
+        for &r in regs {
             bus.write32(addr, cpu.read_reg(r));
             addr = addr.wrapping_add(4);
         }
@@ -445,9 +457,8 @@ fn block_transfer(cpu: &mut Cpu, bus: &mut impl Bus, i: u32) {
         return;
     }
 
-    let regs: Vec<usize> = (0..8).filter(|r| bit(list, *r as u32)).collect();
-    let writes_back = !(load && regs.contains(&rb));
-    for &r in &regs {
+    let writes_back = !(load && bit(list, rb as u32));
+    for r in (0..8).filter(|r| bit(list, *r as u32)) {
         if load {
             cpu.regs[r] = bus.read32(addr);
         } else {

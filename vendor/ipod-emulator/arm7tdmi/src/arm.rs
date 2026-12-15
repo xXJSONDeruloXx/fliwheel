@@ -511,14 +511,24 @@ fn block_data_transfer(cpu: &mut Cpu, bus: &mut impl Bus, instr: u32) {
 
     // An empty register list transfers R15 alone but adjusts the base by 0x40 — an ARM7
     // quirk that compilers never emit but hand-written assembly occasionally does.
-    let (regs, bytes): (Vec<usize>, u32) = if list == 0 {
-        (vec![15], 0x40)
+    // A fixed array, not a `Vec`: every function prologue and epilogue is one of these, and
+    // allocating the list cost the host more than the transfer itself.
+    let mut buf = [0usize; 16];
+    let mut n = 0;
+    let bytes = if list == 0 {
+        buf[0] = 15;
+        n = 1;
+        0x40
     } else {
-        (
-            (0..16).filter(|i| bit(list, *i as u32)).collect(),
-            count * 4,
-        )
+        for i in 0..16 {
+            if bit(list, i as u32) {
+                buf[n] = i;
+                n += 1;
+            }
+        }
+        count * 4
     };
+    let regs = &buf[..n];
 
     // Registers always map lowest-to-lowest-address regardless of direction.
     let start = if up {
@@ -542,7 +552,7 @@ fn block_data_transfer(cpu: &mut Cpu, bus: &mut impl Bus, instr: u32) {
     }
 
     let mut addr = start;
-    for &r in &regs {
+    for &r in regs {
         if load {
             let value = bus.read32(addr);
             cpu.regs[r] = value;
