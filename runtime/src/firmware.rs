@@ -23,6 +23,8 @@ pub const FB_H: usize = 240;
 const FB_FRONT: u32 = 0x000e_0000;
 /// How long a title may go without presenting a frame before the screen is RetailOS's again.
 const TITLE_IDLE_USEC: u32 = 500_000;
+/// How long after a title's last frame a stop still counts as during the game.
+const TITLE_GONE_USEC: u32 = 10_000_000;
 const RAM_BASE: u32 = 0x1100_0000;
 const RAM_SIZE: usize = 0x0080_0000;
 const SLICE: usize = 250_000;
@@ -666,7 +668,11 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
             sim0 = m.mem.usec;
         }
     }
-    if !failed && m.title_running() {
+    // Either sign of a game is enough: a game drawn lately may still be loaded even if RetailOS
+    // has already reloaded the co-processor, and a resume into a game that is gone only costs a
+    // boot, where one into a game that is still there stops the iPod.
+    let drawing = m.title_gl && m.mem.usec.wrapping_sub(swaps.1) < TITLE_GONE_USEC;
+    if !failed && (m.title_running() || drawing) {
         // A game's drawing state is the host's and a snapshot cannot carry it (see
         // `Machine::title_running`): the next start boots afresh, as after a battery pull.
         info!("firmware: stopped during a game; the next start boots afresh");
