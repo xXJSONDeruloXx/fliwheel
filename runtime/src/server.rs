@@ -661,6 +661,67 @@ fn respond(req: tiny_http::Request, status: u16, ctype: &str, body: Vec<u8>) {
     let _ = req.respond(tiny_http::Response::from_data(body).with_status_code(status).with_header(header).with_header(cache));
 }
 
+/// A media file, honouring a `Range` request. Browsers fetch music in ranges and
+/// seek to read an MP4's index: most games' m4a files keep it at the end (Sonic's
+/// 5 MB level tunes), and without ranges Chromium fails them with a demuxer read
+/// error, so the level played in silence.
+fn respond_ranged(req: tiny_http::Request, ctype: &str, body: Vec<u8>) {
+    let len = body.len();
+    let range = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Range"))
+        .map(|h| h.value.as_str().to_string());
+    let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
+    let Some(range) = range else {
+        let resp = tiny_http::Response::from_data(body)
+            .with_header(header("Content-Type", ctype))
+            .with_header(header("Accept-Ranges", "bytes"))
+            .with_header(header("Cache-Control", "no-store"));
+        let _ = req.respond(resp);
+        return;
+    };
+    match byte_range(&range, len) {
+        Some((start, end)) => {
+            let resp = tiny_http::Response::from_data(body[start..=end].to_vec())
+                .with_status_code(206)
+                .with_header(header("Content-Type", ctype))
+                .with_header(header("Accept-Ranges", "bytes"))
+                .with_header(header("Content-Range", &format!("bytes {}-{}/{}", start, end, len)))
+                .with_header(header("Cache-Control", "no-store"));
+            let _ = req.respond(resp);
+        }
+        None => {
+            let resp = tiny_http::Response::from_data(Vec::new())
+                .with_status_code(416)
+                .with_header(header("Content-Range", &format!("bytes */{}", len)));
+            let _ = req.respond(resp);
+        }
+    }
+}
+
+/// The first range of a `Range: bytes=...` header over `len` bytes, inclusive.
+fn byte_range(header: &str, len: usize) -> Option<(usize, usize)> {
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = if a.is_empty() {
+        let n: usize = b.parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        (len.saturating_sub(n), len - 1)
+    } else {
+        let start: usize = a.parse().ok()?;
+        let end = if b.is_empty() { len - 1 } else { b.parse::<usize>().ok()?.min(len - 1) };
+        (start, end)
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
 fn json_reply(req: tiny_http::Request, status: u16, v: Value) {
     respond(req, status, "application/json", v.to_string().into_bytes());
 }
@@ -1160,7 +1221,7 @@ fn handle_request(shared: &Arc<Shared>, mut req: tiny_http::Request) {
                             "m4a" | "mp4" | "aac" => "audio/mp4",
                             _ => "application/octet-stream",
                         };
-                        respond(req, 200, ctype, bytes)
+                        respond_ranged(req, ctype, bytes)
                     }
                     None => respond(req, 404, "text/plain", b"no audio".to_vec()),
                 }
@@ -1265,6 +1326,18 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_ranges() {
+        assert_eq!(byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(byte_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(byte_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(byte_range("bytes=-30", 100), Some((70, 99)));
+        assert_eq!(byte_range("bytes=-300", 100), Some((0, 99)));
+        assert_eq!(byte_range("bytes=100-", 100), None);
+        assert_eq!(byte_range("bytes=5-2", 100), None);
+        assert_eq!(byte_range("items=0-1", 100), None);
+    }
 
     #[test]
     fn names_and_escapes() {
