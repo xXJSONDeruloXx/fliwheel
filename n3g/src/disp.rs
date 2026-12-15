@@ -4,8 +4,8 @@
 //! The register layout follows qemu-ipod-classic's study of the same block on the classic 6G:
 //! slots of 0x18 bytes from 0x58 (stride, format, source, size, -, position), the format code in
 //! bits 8..15 (7: ARGB8888, 3: RGB565), CONTROL (+0x08) bits 6, 5 and 4 enabling layers 0, 1 and
-//! 2. Layer 0 is at the front and the 32-bit layers carry real alpha, so the layers are drawn
-//! back to front with source-over blending.
+//! 2. The 32-bit layers carry real alpha, so the layers are drawn back to front with source-over
+//! blending, in the Z order +0xd4 selects.
 
 pub const NREG: usize = 0x1000 / 4;
 const SLOT_BASE: u32 = 0x58;
@@ -41,7 +41,16 @@ impl Disp {
     pub fn compose(&self, fb: &mut [u16], w: usize, h: usize, peek8: &mut dyn FnMut(u32) -> u8) {
         fb.iter_mut().for_each(|p| *p = 0);
         let control = self.reg[0x08 / 4];
-        for k in (0..NSLOTS).rev() {
+        // Z order. +0xd4's low byte picks one of six orders of the three blend stages (+0xd8,
+        // +0xe0, +0xe8); RetailOS's table (0x083c7258) gives the stage of layer 0, of layers
+        // 1-3, and of a sixth layer, in that order. A higher stage is further front: the menu
+        // runs order 1 (layer 0, the UI, at stage 2, over everything) and a game order 4
+        // (layer 0 at stage 0, behind the game's own surface in layer 1).
+        const ORDERS: [[u8; 3]; 6] = [[1, 2, 0], [2, 1, 0], [0, 2, 1], [2, 0, 1], [0, 1, 2], [1, 0, 2]];
+        let order = ORDERS[(self.reg[0xd4 / 4] & 0xff) as usize % 6];
+        let mut slots: Vec<u32> = (0..NSLOTS).collect();
+        slots.sort_by_key(|&k| (order[(k != 0) as usize], std::cmp::Reverse(k)));
+        for k in slots {
             let base = SLOT_BASE + k * SLOT_STEP;
             let r = |o: u32| self.reg[((base + o) / 4) as usize];
             let (stride, fmtw, mut src, sizew, posw) = (r(0), r(4), r(8), r(0xc), r(0x14));
@@ -51,7 +60,8 @@ impl Disp {
             if src == 0 || lw <= 0 || lh <= 0 || bpp == 0 {
                 continue;
             }
-            if k < 3 && control & (1 << (6 - k)) == 0 {
+            // Enable bits from RetailOS's setter (0x0813d0d0): layers 0..4 are bits 6, 5, 4, 3, 2.
+            if control & (1 << (6 - k)) == 0 {
                 continue;
             }
             if x < 0 {

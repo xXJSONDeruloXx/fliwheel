@@ -7,13 +7,17 @@
 //! keeps its disk in NAND behind Apple's FTL, and the machine serves the FTL's logical sectors
 //! from a disk image instead of emulating the flash chips.
 
+pub mod aes;
 pub mod disk;
 pub mod disp;
 pub mod dma;
 pub mod i2c;
 pub mod lcd;
+pub mod sha1;
+pub mod sm1;
 pub mod timer;
 pub mod vic;
+pub mod wheel;
 
 use std::collections::BTreeMap;
 
@@ -32,6 +36,7 @@ pub const IRQ_TIMER: u32 = 8;
 pub const IRQ_I2C0: u32 = 21;
 pub const IRQ_DMAC0: u32 = 16;
 pub const IRQ_DMAC1: u32 = 17;
+pub const IRQ_WHEEL: u32 = 23;
 
 #[derive(Default, Clone)]
 pub struct Cp15 {
@@ -64,6 +69,12 @@ pub struct Bus {
     pub i2c: i2c::I2c,
     pub dmac: [dma::Dmac; 2],
     pub disp: disp::Disp,
+    pub wheel: wheel::Wheel,
+    pub sha1: sha1::Sha1,
+    pub aes: aes::Aes,
+    pub sm1: sm1::Sm1,
+    /// Translations of pages the MMU maps away from their own address.
+    pub tlb: std::collections::HashMap<u32, u32>,
     pub rng: u32,
     /// Samples sent to the I2S FIFO (16-bit stereo, 44.1 kHz), when `audio_on`.
     pub audio: Vec<i16>,
@@ -78,6 +89,28 @@ pub struct Bus {
     pub floor: BTreeMap<u32, Touch>,
     pub log_floor: bool,
     pub reset_requested: bool,
+}
+
+/// Physical RAM behind an address, as (in IRAM, offset).
+#[inline(always)]
+fn phys(a: u32) -> Option<(bool, usize)> {
+    let s = a.wrapping_sub(SDRAM_BASE);
+    if (s as usize) < SDRAM_SIZE {
+        return Some((false, s as usize));
+    }
+    let u = a.wrapping_sub(0x8800_0000);
+    if (u as usize) < SDRAM_SIZE {
+        return Some((false, u as usize));
+    }
+    let i = a.wrapping_sub(IRAM_BASE);
+    if (i as usize) < IRAM_SIZE {
+        return Some((true, i as usize));
+    }
+    // IRAM0 also answers at 0, where the ARM926 takes its exceptions.
+    if a < 0x2_0000 {
+        return Some((true, a as usize));
+    }
+    None
 }
 
 #[inline(always)]
@@ -105,6 +138,11 @@ impl Bus {
             i2c: i2c::I2c::new(),
             dmac: [dma::Dmac::new(), dma::Dmac::new()],
             disp: disp::Disp::new(),
+            wheel: wheel::Wheel::new(),
+            sha1: sha1::Sha1::new(),
+            aes: aes::Aes::new(),
+            sm1: sm1::Sm1::new(),
+            tlb: Default::default(),
             rng: 0x2545_f491,
             audio: Vec::new(),
             audio_on: false,
@@ -127,23 +165,53 @@ impl Bus {
     /// RAM behind an address: (which, offset).
     #[inline(always)]
     fn ram(&mut self, a: u32) -> Option<(&mut Vec<u8>, usize)> {
-        let s = a.wrapping_sub(SDRAM_BASE);
-        if (s as usize) < SDRAM_SIZE {
-            return Some((&mut self.sdram, s as usize));
+        match phys(a).or_else(|| self.translate(a).and_then(phys)) {
+            Some((false, o)) => Some((&mut self.sdram, o)),
+            Some((true, o)) => Some((&mut self.iram, o)),
+            None => None,
         }
-        let u = a.wrapping_sub(0x8800_0000);
-        if (u as usize) < SDRAM_SIZE {
-            return Some((&mut self.sdram, u as usize));
+    }
+
+    /// Walk the page tables for an address that is not RAM as it stands. RetailOS maps nearly
+    /// everything flat, which `phys` covers; what it maps elsewhere (a game at 0x18000000) is
+    /// looked up here and cached by 4 KB page until the tables or the TLB change.
+    #[cold]
+    fn translate(&mut self, va: u32) -> Option<u32> {
+        if self.cp15.control & 1 == 0 || (0x3800_0000..0x4000_0000).contains(&va) {
+            return None;
         }
-        let i = a.wrapping_sub(IRAM_BASE);
-        if (i as usize) < IRAM_SIZE {
-            return Some((&mut self.iram, i as usize));
+        if let Some(p) = self.tlb.get(&(va >> 12)) {
+            return Some(p | (va & 0xfff));
         }
-        // IRAM0 also answers at 0, where the ARM926 takes its exceptions.
-        if a < 0x2_0000 {
-            return Some((&mut self.iram, a as usize));
+        let rd = |bus: &Bus, pa: u32| -> Option<u32> {
+            match phys(pa)? {
+                (false, o) => Some(rd32(&bus.sdram, o)),
+                (true, o) => Some(rd32(&bus.iram, o)),
+            }
+        };
+        let l1 = rd(self, (self.cp15.ttb & 0xffff_c000) | ((va >> 20) << 2))?;
+        let pa = match l1 & 3 {
+            2 => (l1 & 0xfff0_0000) | (va & 0x000f_ffff),
+            1 | 3 => {
+                let l2a = if l1 & 3 == 1 {
+                    (l1 & 0xffff_fc00) | (((va >> 12) & 0xff) << 2)
+                } else {
+                    (l1 & 0xffff_f000) | (((va >> 10) & 0x3ff) << 2)
+                };
+                let l2 = rd(self, l2a)?;
+                match l2 & 3 {
+                    1 => (l2 & 0xffff_0000) | (va & 0xffff),
+                    2 => (l2 & 0xffff_f000) | (va & 0xfff),
+                    3 => (l2 & 0xffff_fc00) | (va & 0x3ff),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        if l1 & 3 == 2 || l1 & 3 == 1 {
+            self.tlb.insert(va >> 12, pa & !0xfff);
         }
-        None
+        Some(pa)
     }
 
     pub fn peek32(&mut self, a: u32) -> u32 {
@@ -221,6 +289,10 @@ impl Bus {
             0x3830_0000 => return self.lcd.read(a & 0xff),
             0x3c60_0000 => return self.i2c.read(a & 0xff),
             0x3890_0000 => return self.disp.read(a & 0xfff),
+            0x3c20_0000 => return self.wheel.read(a & 0xfff),
+            0x3800_0000 => return self.sha1.read(a & 0xff),
+            0x38c0_0000 => return self.aes.read(a & 0xff),
+            0x3850_0000 => return self.sm1.read(a & 0xfffff),
             // RNG: always has a number ready.
             0x3c10_0000 => match a & 0xff {
                 0x00 => return 1,
@@ -284,8 +356,43 @@ impl Bus {
                 return;
             }
             0x3890_0000 => {
-                log::trace!("disp W {:08x} = {:08x} pc {:08x}", a, v, self.pc);
+                let o = a & 0xfff;
+                if o < 0x58 || (o - 0x58) % 0x18 == 4 {
+                    if self.disp.reg[o as usize / 4] != v {
+                        log::debug!("disp W {:03x} = {:08x} pc {:08x}", o, v, self.pc);
+                    }
+                }
                 self.disp.write(a & 0xfff, v);
+                return;
+            }
+            0x3c20_0000 => {
+                self.wheel.write(a & 0xfff, v);
+                return;
+            }
+            0x3850_0000 => {
+                log::debug!("sm1 W {:05x} = {:08x} pc {:08x}", a & 0xfffff, v, self.pc);
+                self.sm1.write(a & 0xfffff, v);
+                return;
+            }
+            0x38c0_0000 => {
+                if self.aes.write(a & 0xff, v) {
+                    let mut e = std::mem::replace(&mut self.aes, aes::Aes::new());
+                    let out = e.run(&mut |x| self.peek8(x));
+                    self.aes = e;
+                    if let Some((dst, data)) = out {
+                        for (i, b) in data.iter().enumerate() {
+                            self.poke8(dst.wrapping_add(i as u32), *b);
+                        }
+                    }
+                }
+                return;
+            }
+            0x3800_0000 => {
+                if self.sha1.write(a & 0xff, v) {
+                    let mut s = std::mem::replace(&mut self.sha1, sha1::Sha1::new());
+                    s.run(&mut |x| self.peek8(x));
+                    self.sha1 = s;
+                }
                 return;
             }
             0x3820_0000 | 0x3990_0000 => {
@@ -328,6 +435,8 @@ impl Bus {
         let (d0, d1) = (self.dmac[0].irq(), self.dmac[1].irq());
         self.vics.set_line(IRQ_DMAC0, d0);
         self.vics.set_line(IRQ_DMAC1, d1);
+        let w = self.wheel.irq();
+        self.vics.set_line(IRQ_WHEEL, w);
     }
 
     /// The next time (ECLK) anything wants the CPU.
@@ -337,6 +446,7 @@ impl Bus {
             .min(self.i2c.next_event())
             .min(self.dmac[0].next_event())
             .min(self.dmac[1].next_event())
+            .min(self.wheel.next_event())
     }
 
     /// Finish the memory-to-memory DMA transfers that are due, following their linked lists.
@@ -469,12 +579,16 @@ impl Memory for Bus {
                     }
                     c.control = val;
                 }
-                (2, 0, 0) => c.ttb = val,
+                (2, 0, 0) => {
+                    c.ttb = val;
+                    self.tlb.clear();
+                }
                 (3, 0, 0) => c.dacr = val,
                 (5, 0, 0) => c.fsr = val,
                 (6, 0, 0) => c.far = val,
                 (7, 0, 4) => self.wfi = true,
-                (7, _, _) | (8, _, _) => {}
+                (8, _, _) => self.tlb.clear(),
+                (7, _, _) => {}
                 (13, 0, 0) => c.pid = val,
                 _ => {
                     c.other.insert((op1, crn, crm, op2), val);
@@ -509,6 +623,8 @@ pub struct Machine {
     /// First time each 64-byte block of code ran (insn count), when set.
     pub first_seen: Option<BTreeMap<u32, u64>>,
     pub disk: Option<disk::Disk>,
+    /// Program counters to log the registers at.
+    pub watch: Vec<u32>,
 }
 
 /// RetailOS 1.1.3's ANDCall dispatcher (see disk.rs).
@@ -516,7 +632,7 @@ pub const AND_CALL: u32 = 0x0801_7ff8;
 
 impl Machine {
     pub fn new() -> Self {
-        Machine { cpu: Cpu::new(), bus: Bus::new(), pc_hist: BTreeMap::new(), sample: false, first_seen: None, disk: None }
+        Machine { cpu: Cpu::new(), bus: Bus::new(), pc_hist: BTreeMap::new(), sample: false, first_seen: None, disk: None, watch: Vec::new() }
     }
 
     /// Put the decrypted `osos` image where the bootloader leaves it and reproduce what the boot
@@ -570,6 +686,11 @@ impl Machine {
             let batch = 64.min(end - self.bus.insns);
             for _ in 0..batch {
                 self.bus.pc = self.cpu.pc();
+                if !self.watch.is_empty() && self.watch.contains(&self.bus.pc) {
+                    let md = self.cpu.mode();
+                    let r: Vec<String> = (0..16).map(|i| format!("{:08x}", self.cpu.reg_get(md, i as u8))).collect();
+                    log::warn!("@{:08x} [{:.3}s] {}", self.bus.pc, self.bus.now() / 12e6, r.join(" "));
+                }
                 if self.bus.pc == AND_CALL && !self.cpu.thumb_mode() {
                     self.and_call();
                     continue;
@@ -600,6 +721,7 @@ impl Machine {
         self.bus.timer.advance(now);
         self.bus.i2c.advance(now);
         self.bus.advance_dma(now);
+        self.bus.wheel.advance(now);
         self.bus.update_irqs();
         self.cpu.vector_base = if self.bus.cp15.control & (1 << 13) != 0 { 0xffff_0000 } else { 0 };
     }

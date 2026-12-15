@@ -35,16 +35,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 
 impl Pmu {
     pub fn new() -> Self {
-        let mut p = Pmu { reg: [0; 256], addr: 0, addr_pending: false, battery: 844, charging: false, hold: false, clock_offset: 0 };
-        p.adc();
-        p
-    }
-
-    fn adc(&mut self) {
-        let raw = self.battery.min(1023);
-        self.reg[0x55] = (raw >> 2) as u8;
-        self.reg[0x56] = 0;
-        self.reg[0x57] = 0x80 | (raw & 3) as u8;
+        Pmu { reg: [0; 256], addr: 0, addr_pending: false, battery: 844, charging: false, hold: false, clock_offset: 0 }
     }
 
     fn adc_channel(&self, _ch: u8) -> u32 {
@@ -56,31 +47,28 @@ impl Pmu {
         let days = t.div_euclid(86_400);
         let s = t.rem_euclid(86_400);
         let (y, m, d) = civil(days);
-        let wday = (days + 4).rem_euclid(7);
         let v = match i {
             0 => s % 60,
             1 => s / 60 % 60,
             2 => s / 3600,
-            3 => wday,
-            4 => d as i64,
-            5 => m as i64,
+            3 => d as i64,
+            4 => m as i64,
             _ => y % 100,
         } as u8;
-        ((v / 10) << 4) | (v % 10)
+        // Binary: 0x0835c904 turns the registers into BCD for its callers.
+        v
     }
 
     fn read_reg(&mut self, a: u8) -> u8 {
         log::debug!("pmu read {:#04x}", a);
         match a {
-            0x02..=0x06 | 0x85 => {
-                let v = self.reg[a as usize];
-                self.reg[a as usize] = 0;
-                v
-            }
-            0x87 => if self.hold { 0 } else { 0x02 },
-            0x12 => 0xe1,
-            0x4b => if self.charging { 0x03 } else { 0 },
-            0x59..=0x5f => self.rtc(a - 0x59),
+            // The clock: seconds, minutes, hours, day, month, year, in BCD (0x0835c91c).
+            0x40..=0x45 => self.rtc(a - 0x40),
+            // Status: bit 0 is set while the hold switch is off (found by probing; with it clear
+            // the status bar shows the lock and the buttons do nothing).
+            0x05 => (self.reg[5] & !1) | if self.hold { 0 } else { 1 },
+            // Bit 2: external (USB) power.
+            0x08 => (self.reg[8] & !4) | if self.charging { 4 } else { 0 },
             _ => self.reg[a as usize],
         }
     }
@@ -88,15 +76,8 @@ impl Pmu {
     fn write_reg(&mut self, a: u8, v: u8) {
         log::debug!("pmu write {:#04x} = {:#04x}", a, v);
         match a {
-            0x02..=0x06 | 0x85 => {}
-            0x54 => {
-                self.reg[a as usize] = v;
-                if v & 1 != 0 {
-                    self.adc();
-                }
-            }
-            // The nano 3G PMU's manual ADC: the channel in the low bits, bit 3 starts a
-            // conversion and clears when it is done, the 10-bit result in 0x32 (high 8) and 0x31.
+            // The manual ADC: the channel in the low bits, bit 3 starts a conversion and clears
+            // when it is done, the 10-bit result in 0x32 (high 8 bits) and 0x31 (0x0835c68c).
             0x30 => {
                 let raw = self.adc_channel(v & 0x37);
                 log::debug!("pmu adc {:#04x} -> {}", v, raw);

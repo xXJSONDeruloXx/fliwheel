@@ -49,6 +49,8 @@ fn main() {
     let mut floor = false;
     let mut dumps = Vec::new();
     let mut screen: Option<String> = None;
+    // Scripted input: (emulated seconds, action).
+    let mut script: Vec<(f64, String)> = Vec::new();
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -57,6 +59,32 @@ fn main() {
                 i += 1;
             }
             "--hist" => hist = true,
+            "--do" => {
+                // "cw N" / "ccw N" become N single clicks half a second apart.
+                let t: f64 = args[i + 1].parse().unwrap();
+                let mut w = args[i + 2].split_whitespace();
+                match (w.next(), w.next().and_then(|n| n.parse::<u32>().ok())) {
+                    (Some(v @ ("cw" | "ccw")), Some(n)) => {
+                        for k in 0..n {
+                            script.push((t + k as f64 * 0.5, v.to_string()));
+                        }
+                    }
+                    _ => script.push((t, args[i + 2].clone())),
+                }
+                i += 2;
+            }
+            "--watch" => {
+                m.watch.push(num(&args[i + 1]) as u32);
+                i += 1;
+            }
+            "--pmu" => {
+                m.bus.i2c.pmu.reg[num(&args[i + 1]) as usize] = num(&args[i + 2]) as u8;
+                i += 2;
+            }
+            "--io" => {
+                m.bus.regs.insert(num(&args[i + 1]) as u32, num(&args[i + 2]) as u32);
+                i += 2;
+            }
             "--floor" => floor = true,
             "--blocks" => m.first_seen = Some(Default::default()),
             "--screen" => {
@@ -77,12 +105,41 @@ fn main() {
     }
     m.sample = hist;
     let t = std::time::Instant::now();
-    let step = 10_000_000;
+    let step = 2_000_000;
     let mut done = 0;
+    script.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let mut script = std::collections::VecDeque::from(script);
+    let mut release_at: Option<f64> = None;
     while done < insns {
         let n = step.min(insns - done);
         m.run(n);
         done += n;
+        let secs = m.bus.now() / 12e6;
+        if release_at.is_some_and(|t| secs >= t) {
+            release_at = None;
+            let now = m.bus.now();
+            m.bus.wheel.set_buttons(0, now);
+        }
+        while script.front().is_some_and(|(t, _)| secs >= *t) {
+            let (_, a) = script.pop_front().unwrap();
+            let now = m.bus.now();
+            let mut w = a.split_whitespace();
+            let verb = w.next().unwrap_or("");
+            let arg = w.next().unwrap_or("");
+            eprintln!("[{:.2}s] {}", secs, a);
+            use n3g::wheel::*;
+            match verb {
+                "select" | "menu" | "play" | "left" | "right" => {
+                    let b = match verb { "select" => SELECT, "menu" => MENU, "play" => PLAY, "left" => LEFT, _ => RIGHT };
+                    m.bus.wheel.set_buttons(b, now);
+                    release_at = Some(secs + 0.15);
+                }
+                "cw" => m.bus.wheel.turn(6, now),
+                "ccw" => m.bus.wheel.turn(-6, now),
+                "shot" => write_ppm(&mut m, arg),
+                _ => eprintln!("unknown action {}", a),
+            }
+        }
         if m.bus.reset_requested {
             eprintln!("reset requested after {} insns", m.bus.insns);
             break;
@@ -124,6 +181,14 @@ fn main() {
         std::fs::write("blocks.txt", lines.join("\n")).unwrap();
     }
     eprintln!("lcd: display_on {} commands {} pixels {}", m.bus.lcd.display_on, m.bus.lcd.commands, m.bus.lcd.pixel_writes);
+    let d = &m.bus.disp.reg;
+    eprintln!("disp: control {:08x}", d[2]);
+    eprintln!("  d0..f0: {:08x?}", &d[0xd0 / 4..0xf0 / 4]);
+    eprintln!("  00..58: {:08x?}", &d[0..0x58 / 4]);
+    for k in 0..5 {
+        let b = (0x58 + k * 0x18) / 4;
+        eprintln!("  slot {}: stride {:x} fmt {:08x} src {:08x} size {:08x} {:08x} pos {:08x}", k, d[b], d[b + 1], d[b + 2], d[b + 3], d[b + 4], d[b + 5]);
+    }
     if let Some(p) = &screen {
         write_ppm(&mut m, p);
     }
