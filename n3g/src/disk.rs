@@ -20,7 +20,7 @@ pub struct Disk {
 }
 
 impl Disk {
-    pub fn open(path: &str) -> std::io::Result<Disk> {
+    pub fn open(path: impl AsRef<std::path::Path>) -> std::io::Result<Disk> {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
         let len = file.metadata()?.len();
         Ok(Disk { file, sectors: (len / SECTOR as u64) as u32, reads: 0, writes: 0 })

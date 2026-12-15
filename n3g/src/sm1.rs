@@ -7,6 +7,7 @@
 //! 0x180, 0x200, 0x230) take commands at +0x10 (4 power up, 16 run, 96 stop) and report 7 at
 //! +0x14 while powered.
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Sm1 {
     pub reg: Vec<u32>,
     powered: bool,

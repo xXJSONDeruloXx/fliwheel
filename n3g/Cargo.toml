@@ -6,7 +6,9 @@ description = "An iPod nano 3G (Samsung S5L8702) machine that runs Apple's Retai
 license = "GPL-3.0-or-later"
 
 [dependencies]
-armv4t_emu = { path = "../vendor/armv4t_emu" }
+armv4t_emu = { path = "../vendor/armv4t_emu", features = ["serde-serialize"] }
+bincode = "1.3"
+serde = { version = "1", features = ["derive"] }
 log = { version = "0.4", features = ["std"] }
 
 [dev-dependencies]

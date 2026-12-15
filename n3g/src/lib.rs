@@ -13,6 +13,7 @@ pub mod disp;
 pub mod dma;
 pub mod i2c;
 pub mod lcd;
+pub mod mkdisk;
 pub mod sha1;
 pub mod sm1;
 pub mod timer;
@@ -39,6 +40,7 @@ pub const IRQ_DMAC1: u32 = 17;
 pub const IRQ_WHEEL: u32 = 23;
 
 #[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Cp15 {
     pub control: u32,
     pub ttb: u32,
@@ -51,6 +53,7 @@ pub struct Cp15 {
 
 /// What the floor saw at an address it does not model.
 #[derive(Default, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Touch {
     pub reads: u64,
     pub writes: u64,
@@ -58,6 +61,7 @@ pub struct Touch {
     pub last_val: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bus {
     pub sdram: Vec<u8>,
     pub iram: Vec<u8>,
@@ -74,9 +78,11 @@ pub struct Bus {
     pub aes: aes::Aes,
     pub sm1: sm1::Sm1,
     /// Translations of pages the MMU maps away from their own address.
-    pub tlb: std::collections::HashMap<u32, u32>,
+    #[serde(skip)]
+    pub tlb: Tlb,
     pub rng: u32,
     /// Samples sent to the I2S FIFO (16-bit stereo, 44.1 kHz), when `audio_on`.
+    #[serde(skip)]
     pub audio: Vec<i16>,
     pub audio_on: bool,
     /// Executed instructions.
@@ -89,6 +95,34 @@ pub struct Bus {
     pub floor: BTreeMap<u32, Touch>,
     pub log_floor: bool,
     pub reset_requested: bool,
+}
+
+/// A direct-mapped cache of page translations: (virtual page, physical page) per slot.
+pub struct Tlb(Vec<(u32, u32)>);
+
+const TLB_SLOTS: usize = 1024;
+const TLB_EMPTY: u32 = u32::MAX;
+
+impl Default for Tlb {
+    fn default() -> Self {
+        Tlb(vec![(TLB_EMPTY, 0); TLB_SLOTS])
+    }
+}
+
+impl Tlb {
+    #[inline(always)]
+    fn get(&self, vpn: u32) -> Option<u32> {
+        let (tag, pa) = self.0[vpn as usize % TLB_SLOTS];
+        (tag == vpn).then_some(pa)
+    }
+
+    fn insert(&mut self, vpn: u32, pa: u32) {
+        self.0[vpn as usize % TLB_SLOTS] = (vpn, pa);
+    }
+
+    fn clear(&mut self) {
+        self.0.iter_mut().for_each(|e| e.0 = TLB_EMPTY);
+    }
 }
 
 /// Physical RAM behind an address, as (in IRAM, offset).
@@ -142,7 +176,7 @@ impl Bus {
             sha1: sha1::Sha1::new(),
             aes: aes::Aes::new(),
             sm1: sm1::Sm1::new(),
-            tlb: Default::default(),
+            tlb: Tlb::default(),
             rng: 0x2545_f491,
             audio: Vec::new(),
             audio_on: false,
@@ -180,7 +214,7 @@ impl Bus {
         if self.cp15.control & 1 == 0 || (0x3800_0000..0x4000_0000).contains(&va) {
             return None;
         }
-        if let Some(p) = self.tlb.get(&(va >> 12)) {
+        if let Some(p) = self.tlb.get(va >> 12) {
             return Some(p | (va & 0xfff));
         }
         let rd = |bus: &Bus, pa: u32| -> Option<u32> {
@@ -289,7 +323,12 @@ impl Bus {
             0x3830_0000 => return self.lcd.read(a & 0xff),
             0x3c60_0000 => return self.i2c.read(a & 0xff),
             0x3890_0000 => return self.disp.read(a & 0xfff),
-            0x3c20_0000 => return self.wheel.read(a & 0xfff),
+            0x3c20_0000 => {
+                if a & 0xfff == 0x18 {
+                    log::debug!("wheel fifo read pc {:08x}", self.pc);
+                }
+                return self.wheel.read(a & 0xfff);
+            }
             0x3800_0000 => return self.sha1.read(a & 0xff),
             0x38c0_0000 => return self.aes.read(a & 0xff),
             0x3850_0000 => return self.sm1.read(a & 0xfffff),
@@ -627,8 +666,16 @@ pub struct Machine {
     pub watch: Vec<u32>,
 }
 
+/// Bumped whenever the machine's state changes shape, so an old snapshot is refused, not misread.
+const SNAPSHOT_VERSION: u32 = 2;
+
 /// RetailOS 1.1.3's ANDCall dispatcher (see disk.rs).
 pub const AND_CALL: u32 = 0x0801_7ff8;
+/// The return of RetailOS 1.1.3's wheel-to-rows accumulator (0x081ab050; r0 holds the rows,
+/// r4 the accumulator), where [`wheel::Wheel::menu_rows`] answers instead.
+const WHEEL_ROWS_RET: u32 = 0x081a_b07c;
+/// The accumulator's remainder of wheel travel short of a row.
+const WHEEL_ROWS_REMAINDER: u32 = 0x14;
 
 impl Machine {
     pub fn new() -> Self {
@@ -662,6 +709,24 @@ impl Machine {
         self.cpu.reg_set(Mode::Supervisor, reg::PC, SDRAM_BASE);
     }
 
+    /// The whole machine but its disk, for parking a session: the disk image carries on as it
+    /// is, so a snapshot only pairs with the disk it was taken beside.
+    pub fn snapshot(&self) -> Vec<u8> {
+        bincode::serialize(&(SNAPSHOT_VERSION, &self.cpu, &self.bus)).expect("the machine serialises")
+    }
+
+    /// Restore a [`Machine::snapshot`]; false (and nothing changed) if it does not read.
+    pub fn restore(&mut self, b: &[u8]) -> bool {
+        match bincode::deserialize::<(u32, Cpu, Bus)>(b) {
+            Ok((SNAPSHOT_VERSION, cpu, bus)) => {
+                self.cpu = cpu;
+                self.bus = bus;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Run about `n` instructions.
     pub fn run(&mut self, n: u64) {
         let end = self.bus.insns + n;
@@ -689,11 +754,20 @@ impl Machine {
                 if !self.watch.is_empty() && self.watch.contains(&self.bus.pc) {
                     let md = self.cpu.mode();
                     let r: Vec<String> = (0..16).map(|i| format!("{:08x}", self.cpu.reg_get(md, i as u8))).collect();
-                    log::warn!("@{:08x} [{:.3}s] {}", self.bus.pc, self.bus.now() / 12e6, r.join(" "));
+                    // N3G_WATCH_MEM=ADDR also shows the eight words there.
+                    let mem = std::env::var("N3G_WATCH_MEM")
+                        .ok()
+                        .and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+                        .map(|a| (0..8).map(|i| format!("{:08x}", self.bus.peek32(a + 4 * i))).collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default();
+                    log::warn!("@{:08x} [{:.3}s] {} | {}", self.bus.pc, self.bus.now() / 12e6, r.join(" "), mem);
                 }
                 if self.bus.pc == AND_CALL && !self.cpu.thumb_mode() {
                     self.and_call();
                     continue;
+                }
+                if self.bus.pc == WHEEL_ROWS_RET && !self.cpu.thumb_mode() {
+                    self.wheel_rows();
                 }
                 if let Some(f) = self.first_seen.as_mut() {
                     let n = self.bus.insns;
@@ -730,6 +804,18 @@ impl Machine {
         if self.cpu.irq_enable() {
             self.cpu.exception(Exception::Interrupt);
             self.bus.wfi = false;
+        }
+    }
+
+    /// While the wheel model scrolls a menu, report the rows it turned, and drop the travel the
+    /// accumulator carried so it adds nothing later.
+    fn wheel_rows(&mut self) {
+        if let Some(rows) = self.bus.wheel.menu_rows() {
+            let m = self.cpu.mode();
+            let acc = self.cpu.reg_get(m, 4);
+            log::debug!(target: "rows", "[{:.3}s] rows {} (accumulator said {})", self.bus.now() / 12e6, rows, self.cpu.reg_get(m, 0) as i32);
+            self.cpu.reg_set(m, 0, rows as u32);
+            self.bus.poke32(acc + WHEEL_ROWS_REMAINDER, 0);
         }
     }
 

@@ -8,6 +8,7 @@
 pub const ECLK_HZ: f64 = 12_000_000.0;
 
 #[derive(Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Chan {
     pub con: u32,
     pub cmd: u32,
@@ -25,6 +26,7 @@ pub struct Chan {
 }
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Timer {
     pub ch: [Chan; 8],
     pub tstat: u32,

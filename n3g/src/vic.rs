@@ -2,6 +2,7 @@
 //! 0x38E01000 (sources 32..63). VIC1 is daisy-chained into VIC0, as on the S5L8702.
 
 #[derive(Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vic {
     pub raw: u32,
     pub soft: u32,
@@ -106,6 +107,7 @@ impl Vic {
 
 /// Both controllers, with VIC1 chained into VIC0.
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vics {
     pub v: [Vic; 2],
 }

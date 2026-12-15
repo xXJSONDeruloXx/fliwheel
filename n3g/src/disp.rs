@@ -12,6 +12,7 @@ const SLOT_BASE: u32 = 0x58;
 const SLOT_STEP: u32 = 0x18;
 const NSLOTS: u32 = 5;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Disp {
     pub reg: Vec<u32>,
 }

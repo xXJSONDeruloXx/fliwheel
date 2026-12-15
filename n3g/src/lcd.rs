@@ -7,8 +7,9 @@ pub const W: usize = 320;
 pub const H: usize = 240;
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Lcd {
-    pub regs: [u32; 0x40],
+    pub regs: Vec<u32>,
     pub fb: Vec<u16>,
     cmd: u8,
     params: Vec<u8>,
@@ -38,7 +39,7 @@ const PANEL_ID: [u8; 4] = [0x00, 0x58, 0x00, 0x00];
 impl Lcd {
     pub fn new() -> Self {
         Lcd {
-            regs: [0; 0x40],
+            regs: vec![0; 0x40],
             fb: vec![0; W * H],
             cmd: 0,
             params: Vec::new(),

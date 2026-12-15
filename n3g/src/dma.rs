@@ -4,6 +4,7 @@
 //! are carried out by the bus when they complete; a channel that waits on a peripheral is left
 //! for the peripheral's model to drain.
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Chan {
     pub src: u32,
     pub dst: u32,
@@ -14,6 +15,7 @@ pub struct Chan {
     pub due: Option<f64>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Dmac {
     pub chans: [Chan; 8],
     pub tc: u8,

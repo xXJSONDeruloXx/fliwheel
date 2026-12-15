@@ -5,8 +5,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Pmu {
-    pub reg: [u8; 256],
+    pub reg: Vec<u8>,
     addr: u8,
     addr_pending: bool,
     /// Battery ADC reading, 10 bits.
@@ -35,7 +36,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 
 impl Pmu {
     pub fn new() -> Self {
-        Pmu { reg: [0; 256], addr: 0, addr_pending: false, battery: 844, charging: false, hold: false, clock_offset: 0 }
+        Pmu { reg: vec![0; 256], addr: 0, addr_pending: false, battery: 844, charging: false, hold: false, clock_offset: 0 }
     }
 
     fn adc_channel(&self, _ch: u8) -> u32 {
@@ -111,6 +112,7 @@ impl Pmu {
 }
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct I2c {
     pub con: u32,
     pub stat: u32,

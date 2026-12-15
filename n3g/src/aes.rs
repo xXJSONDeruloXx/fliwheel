@@ -8,8 +8,9 @@
 //! starts. Worked out from one captured job, which decrypts to an `eapp` header. A job keyed by
 //! the chip's own GID or UID key (AESTYPE != 0) cannot be reproduced and is left undone.
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Aes {
-    pub reg: [u32; 0x40],
+    pub reg: Vec<u32>,
 }
 
 struct Tables {
@@ -156,7 +157,7 @@ pub fn cbc(key: &[u8], iv: [u8; 16], data: &mut [u8], encrypt: bool) {
 
 impl Aes {
     pub fn new() -> Self {
-        Aes { reg: [0; 0x40] }
+        Aes { reg: vec![0; 0x40] }
     }
 
     pub fn read(&self, off: u32) -> u32 {
@@ -174,7 +175,7 @@ impl Aes {
 
     /// Run the job; returns where its output goes and the output.
     pub fn run(&mut self, peek8: &mut dyn FnMut(u32) -> u8) -> Option<(u32, Vec<u8>)> {
-        let regs = self.reg;
+        let regs = self.reg.clone();
         let r = |o: u32| regs[(o / 4) as usize];
         let (keylen, ty) = (r(0x14), r(0x6c));
         let (src, dst, size) = (r(0x28), r(0x20), r(0x18));

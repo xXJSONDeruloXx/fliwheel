@@ -24,11 +24,30 @@ const CMD_POSITION: u32 = 0x8000_063a;
 const CMD_ACK: u32 = 0x8000_062a;
 const FIFO_LEN: usize = 16;
 
-/// ECLK ticks (12 MHz).
-const TICK: f64 = 12e6 * 0.040;
+/// ECLK ticks (12 MHz). RetailOS samples the wheel's latest packet every 5 ms (0x08083bfc), so
+/// a packet every 10 ms is seen once each.
+const TICK: f64 = 12e6 * 0.010;
+/// Positions per packet at most, and per row of [`Wheel::scroll`]. RetailOS ignores the first
+/// 4 positions after a touch (moves under 6 at a time go to a dead-zone count that is dropped
+/// at 4, 0x08083bfc); after that the games move a letter or card per 4 positions.
+const CHUNK: i32 = 4;
 const UNTOUCH: f64 = 12e6 * 0.15;
+/// A game counts a turn only once the finger has been down for two of its wheel reads (about
+/// 35 ms apart), and then also ignores the first 4 positions, so [`Wheel::scroll`] turns its
+/// 4-position lead-in this long after the finger lands.
+const LEAD_IN: f64 = 12e6 * 0.1;
+/// [`Wheel::scroll`] turns one row's worth at a time, this far apart.
+const ROW_GAP: f64 = 12e6 * 0.1;
+/// How much longer the next row waits for a menu to take the last one (a game never does).
+const ROW_WAIT: f64 = 12e6 * 0.1;
+/// A move read after the finger lifts is dropped, so the finger stays down this long after
+/// the last row.
+const ROW_LINGER: f64 = 12e6 * 0.4;
+/// Rows [`Wheel::scroll`] holds back at most, so a held key stops soon after it is let go.
+const MAX_ROWS: i32 = 5;
 const BUTTON_REPEAT: f64 = 12e6 * 0.4;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Wheel {
     con: u32,
     go: u32,
@@ -49,6 +68,19 @@ pub struct Wheel {
     next_tick: Option<f64>,
     /// When the host drives the touch itself (absolute positions), it lifts the finger too.
     pub host_touch: bool,
+    /// Rows [`Wheel::scroll`] still owes (signed), and when the next may go.
+    rows: i32,
+    row_at: f64,
+    /// A [`Wheel::scroll`] gesture is under way (until its lift is sent), and the rows it has
+    /// turned that no menu has been told of yet (see [`Wheel::menu_rows`]). Not parked: a
+    /// gesture caught mid-way just ends.
+    #[serde(skip)]
+    scrolling: bool,
+    #[serde(skip)]
+    menu_rows: i32,
+    /// The lead-in of a [`Wheel::scroll`] gesture is still to turn.
+    #[serde(skip)]
+    lead: bool,
 }
 
 impl Wheel {
@@ -71,7 +103,28 @@ impl Wheel {
             repeat_until: 0.0,
             next_tick: None,
             host_touch: false,
+            rows: 0,
+            row_at: 0.0,
+            scrolling: false,
+            menu_rows: 0,
+            lead: false,
         }
+    }
+
+    /// The rows a menu should move for the wheel read it is making, while a [`Wheel::scroll`]
+    /// gesture is under way. RetailOS's lists turn wheel travel into rows through an
+    /// accumulator (0x081ab050) that wants 4 positions a row in short-row lists and 6 in tall
+    /// ones, carries remainders from one gesture to the next and speeds up after 350 ms of
+    /// turning, so no fixed travel gives one row per host step; the machine answers its reads
+    /// with this instead.
+    /// A menu moves at most one row per read, so a row is handed over per read.
+    pub fn menu_rows(&mut self) -> Option<i32> {
+        if !self.scrolling && self.menu_rows == 0 {
+            return None;
+        }
+        let r = self.menu_rows.signum();
+        self.menu_rows -= r;
+        Some(r)
     }
 
     fn pend_value(&self) -> u32 {
@@ -124,8 +177,33 @@ impl Wheel {
     /// Turn the wheel by `steps` positions (clockwise positive), as a finger would.
     pub fn turn(&mut self, steps: i32, now: f64) {
         self.pending_steps += steps;
-        self.touched = true;
-        self.untouch_at = now + UNTOUCH;
+        // A finger the host put down stays down until the host lifts it.
+        if !self.host_touch {
+            self.touched = true;
+            self.untouch_at = now + UNTOUCH;
+        }
+        self.kick(now);
+    }
+
+    /// Scroll a menu by `rows` (clockwise positive): the finger lands, turns the 4 positions
+    /// RetailOS takes for jitter after [`LEAD_IN`], then 4 positions (one row) every
+    /// [`ROW_GAP`], and lifts [`ROW_LINGER`] after the last.
+    pub fn scroll(&mut self, rows: i32, now: f64) {
+        if rows == 0 || self.host_touch {
+            return;
+        }
+        if self.rows.signum() == -rows.signum() {
+            self.rows = 0;
+        }
+        self.rows = (self.rows + rows).clamp(-MAX_ROWS, MAX_ROWS);
+        if !self.touched {
+            self.touched = true;
+            self.armed = false;
+            self.lead = true;
+            self.row_at = now + LEAD_IN;
+        }
+        self.scrolling = true;
+        self.untouch_at = f64::INFINITY;
         self.kick(now);
     }
 
@@ -168,23 +246,43 @@ impl Wheel {
             self.next_tick = Some(now + TICK);
             return;
         }
+        if self.lead && now >= self.row_at {
+            self.lead = false;
+            self.pending_steps += CHUNK * self.rows.signum();
+            self.row_at = now + ROW_GAP;
+        } else if !self.lead
+            && self.rows != 0
+            && self.pending_steps == 0
+            && now >= self.row_at
+            && (self.menu_rows == 0 || now >= self.row_at + ROW_WAIT)
+        {
+            let dir = self.rows.signum();
+            self.rows -= dir;
+            self.menu_rows += dir;
+            self.pending_steps += CHUNK * dir;
+            self.row_at = now + ROW_GAP;
+            self.untouch_at = if self.rows == 0 { now + ROW_LINGER } else { f64::INFINITY };
+        }
         if self.touched && !self.armed {
             self.armed = true;
             self.send_event();
         } else if self.pending_steps != 0 {
-            let step = self.pending_steps.clamp(-6, 6);
+            let step = self.pending_steps.clamp(-CHUNK, CHUNK);
             self.position = (self.position + step).rem_euclid(POSITIONS);
             self.pending_steps -= step;
             self.send_event();
         } else if self.touched && now >= self.untouch_at {
             self.touched = false;
             self.armed = false;
+            self.scrolling = false;
+            self.menu_rows = 0;
             self.send_event();
         } else if self.buttons != self.sent_buttons || now < self.repeat_until {
             self.send_event();
         }
         let busy = (self.touched && (self.untouch_at.is_finite() || !self.armed))
             || self.pending_steps != 0
+            || self.rows != 0
             || self.buttons != self.sent_buttons
             || now < self.repeat_until;
         if busy {
@@ -193,6 +291,7 @@ impl Wheel {
     }
 
     fn command(&mut self) {
+        log::debug!("wheel: command {:08x}", self.tx);
         let cmd = match self.tx & 0xffff {
             0x023a | 0x063a | 0x062a => self.tx,
             _ => (self.tx << 1) | 0x8000_0000,
@@ -216,7 +315,11 @@ impl Wheel {
             0x0c => if self.fifo.is_empty() { 0 } else { 1 },
             0x10 => self.mask,
             0x14 => self.pend_value(),
-            0x18 => self.fifo.pop_front().unwrap_or(0),
+            0x18 => {
+                let w = self.fifo.pop_front().unwrap_or(0);
+                log::debug!("wheel: read {:08x}", w);
+                w
+            }
             0x1c => self.tx,
             _ => 0,
         }

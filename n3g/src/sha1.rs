@@ -7,8 +7,9 @@
 //! are the digest's bytes (0x08077728 stores them that way; the IV goes in as 0x01234567).
 //! Without DMA the block comes from the sixteen data registers at 0x40..0x7c.
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Sha1 {
-    pub reg: [u32; 0x40],
+    pub reg: Vec<u32>,
 }
 
 const IV: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
@@ -43,7 +44,7 @@ pub fn compress(h: &mut [u32; 5], block: &[u8; 64]) {
 
 impl Sha1 {
     pub fn new() -> Self {
-        Sha1 { reg: [0; 0x40] }
+        Sha1 { reg: vec![0; 0x40] }
     }
 
     pub fn read(&self, off: u32) -> u32 {

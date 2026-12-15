@@ -41,6 +41,13 @@ fn main() {
     log::set_boxed_logger(Box::new(Log(level))).unwrap();
     log::set_max_level(level);
 
+    // n3g mkdisk OUT FIRMWARE-PARTITION [DATA-MB]
+    if args[1] == "mkdisk" {
+        let fw = std::fs::read(&args[3]).expect("firmware partition");
+        let mb = args.get(4).map_or(512, |s| num(s) as u32);
+        n3g::mkdisk::build(std::path::Path::new(&args[2]), &fw, mb, 0x1234_5678).expect("disk");
+        return;
+    }
     let osos = std::fs::read(&args[1]).expect("osos");
     let mut m = Machine::new();
     m.boot_osos(&osos);
@@ -48,6 +55,7 @@ fn main() {
     let mut hist = false;
     let mut floor = false;
     let mut dumps = Vec::new();
+    let mut park: Option<String> = None;
     let mut screen: Option<String> = None;
     // Scripted input: (emulated seconds, action).
     let mut script: Vec<(f64, String)> = Vec::new();
@@ -60,17 +68,8 @@ fn main() {
             }
             "--hist" => hist = true,
             "--do" => {
-                // "cw N" / "ccw N" become N single clicks half a second apart.
                 let t: f64 = args[i + 1].parse().unwrap();
-                let mut w = args[i + 2].split_whitespace();
-                match (w.next(), w.next().and_then(|n| n.parse::<u32>().ok())) {
-                    (Some(v @ ("cw" | "ccw")), Some(n)) => {
-                        for k in 0..n {
-                            script.push((t + k as f64 * 0.5, v.to_string()));
-                        }
-                    }
-                    _ => script.push((t, args[i + 2].clone())),
-                }
+                script.push((t, args[i + 2].clone()));
                 i += 2;
             }
             "--watch" => {
@@ -95,6 +94,15 @@ fn main() {
                 m.disk = Some(n3g::disk::Disk::open(&args[i + 1]).expect("disk image"));
                 i += 1;
             }
+            "--resume" => {
+                let b = std::fs::read(&args[i + 1]).expect("snapshot");
+                assert!(m.restore(&b), "snapshot does not read");
+                i += 1;
+            }
+            "--park" => {
+                park = Some(args[i + 1].clone());
+                i += 1;
+            }
             "--dump" => {
                 dumps.push((num(&args[i + 1]) as u32, num(&args[i + 2]) as u32, args[i + 3].clone()));
                 i += 3;
@@ -104,6 +112,8 @@ fn main() {
         i += 1;
     }
     m.sample = hist;
+    // Script times count from this run's start (a resumed machine is already some way in).
+    let t0 = m.bus.now();
     let t = std::time::Instant::now();
     let step = 2_000_000;
     let mut done = 0;
@@ -114,7 +124,7 @@ fn main() {
         let n = step.min(insns - done);
         m.run(n);
         done += n;
-        let secs = m.bus.now() / 12e6;
+        let secs = (m.bus.now() - t0) / 12e6;
         if release_at.is_some_and(|t| secs >= t) {
             release_at = None;
             let now = m.bus.now();
@@ -134,9 +144,30 @@ fn main() {
                     m.bus.wheel.set_buttons(b, now);
                     release_at = Some(secs + 0.15);
                 }
-                "cw" => m.bus.wheel.turn(6, now),
-                "ccw" => m.bus.wheel.turn(-6, now),
+                // hold BUTTON SECS: press and keep it down (play held puts the iPod to sleep).
+                "hold" => {
+                    let b = match arg { "select" => SELECT, "menu" => MENU, "play" => PLAY, "left" => LEFT, _ => RIGHT };
+                    m.bus.wheel.set_buttons(b, now);
+                    release_at = Some(secs + w.next().and_then(|s| s.parse().ok()).unwrap_or(3.0));
+                }
+                // steps N: one turn of N positions (negative anticlockwise).
+                "steps" => m.bus.wheel.turn(arg.parse().unwrap_or(0), now),
+                // touch: the finger goes down where the wheel is and stays; lift: it comes off.
+                "touch" => {
+                    let p = m.bus.wheel.position;
+                    m.bus.wheel.touch(Some(p), now)
+                }
+                "lift" => m.bus.wheel.touch(None, now),
+                "cw" => m.bus.wheel.scroll(arg.parse().unwrap_or(1), now),
+                "ccw" => m.bus.wheel.scroll(-arg.parse().unwrap_or(1), now),
                 "shot" => write_ppm(&mut m, arg),
+                // dump ADDR LEN FILE: virtual memory to a file.
+                "dump" => {
+                    let a = u32::from_str_radix(arg.trim_start_matches("0x"), 16).unwrap_or(0);
+                    let n: u32 = w.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let b: Vec<u8> = (0..n).map(|i| m.bus.peek8(a + i)).collect();
+                    std::fs::write(w.next().unwrap_or("dump.bin"), b).expect("dump");
+                }
                 _ => eprintln!("unknown action {}", a),
             }
         }
@@ -144,6 +175,12 @@ fn main() {
             eprintln!("reset requested after {} insns", m.bus.insns);
             break;
         }
+    }
+    if let Some(p) = &park {
+        let ts = std::time::Instant::now();
+        let b = m.snapshot();
+        std::fs::write(p, &b).expect("park");
+        eprintln!("parked {} bytes in {:?}", b.len(), ts.elapsed());
     }
     let el = t.elapsed().as_secs_f64();
     eprintln!(
