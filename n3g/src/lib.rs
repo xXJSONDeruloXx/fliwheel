@@ -702,8 +702,11 @@ impl Machine {
     }
 
     /// Put the decrypted `osos` image where the bootloader leaves it and reproduce what the boot
-    /// ROM and bootloader leave behind.
-    pub fn boot_osos(&mut self, osos: &[u8]) {
+    /// ROM and bootloader leave behind. `guid` is the player's FireWire GUID, which the boot ROM
+    /// reads from the SysCfg and RetailOS takes as the device's identity: its USB serial and the
+    /// key of FairPlay's keystore (`iPod_Control/iTunes/IC-Info.sidb`), so a keystore made for
+    /// this GUID unlocks the games bought for it.
+    pub fn boot_osos(&mut self, osos: &[u8], guid: [u8; 8]) {
         self.bus.load(SDRAM_BASE, osos);
         // The SYSINFO block the boot ROM leaves at the top of IRAM, found through the pointer
         // at 0x2203ff1c tagged 'IsyS' (as on the classic 6G).
@@ -711,6 +714,10 @@ impl Machine {
         let sysinfo = bootinfo - 0x120;
         for o in (0..0x220).step_by(4) {
             self.bus.poke32(sysinfo + o, 0);
+        }
+        // RetailOS copies the block (0x0835c250) and reads the GUID at +0x38 last byte first.
+        for (i, b) in guid.iter().rev().enumerate() {
+            self.bus.poke8(sysinfo + 0x38 + i as u32, *b);
         }
         self.bus.poke32(sysinfo + 0x84, 0x0014_0000); // hardware ID: the nano 3G is 0x14
         self.bus.poke32(sysinfo + 0xe0, SDRAM_SIZE as u32);

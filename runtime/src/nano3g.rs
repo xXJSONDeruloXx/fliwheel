@@ -189,7 +189,8 @@ pub struct Booted {
 /// A nano at its OS entry with the drive attached, as the boot ROM leaves it.
 fn cold(drive: &Path, osos: &[u8]) -> Result<Machine, String> {
     let mut m = Machine::new();
-    m.boot_osos(osos);
+    let guid = n3g::mkdisk::guid(drive).map_err(|e| format!("drive: {e}"))?;
+    m.boot_osos(osos, guid);
     m.bus.log_floor = false;
     m.disk = Some(n3g::disk::Disk::open(drive).map_err(|e| format!("drive: {e}"))?);
     set_clock(&mut m);

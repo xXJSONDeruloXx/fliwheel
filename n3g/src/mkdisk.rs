@@ -107,3 +107,21 @@ pub fn build(out: &Path, fw: &[u8], data_mb: u32, serial: u32) -> std::io::Resul
     f.set_len((fat_start + fat_blocks) as u64 * BS as u64)?;
     f.sync_all()
 }
+
+/// The FireWire GUID of the player whose disk is `drive`: Apple's prefix `000A2700`, then the data
+/// volume's serial, which [`build`] picks once. A player keeps its GUID for as long as its disk,
+/// as a real one does until it is restored, so the game keys iTunes or iOpenPod bound to it last.
+pub fn guid(drive: &Path) -> std::io::Result<[u8; 8]> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(drive)?;
+    let mut mbr = [0u8; 0x200];
+    f.read_exact(&mut mbr)?;
+    let start = u32::from_le_bytes(mbr[0x1ce + 8..0x1ce + 12].try_into().unwrap());
+    let mut bs = [0u8; 0x200];
+    f.seek(SeekFrom::Start(start as u64 * BS as u64))?;
+    f.read_exact(&mut bs)?;
+    let serial = u32::from_le_bytes(bs[0x43..0x47].try_into().unwrap());
+    let mut g = [0x00, 0x0a, 0x27, 0x00, 0, 0, 0, 0];
+    g[4..].copy_from_slice(&serial.to_be_bytes());
+    Ok(g)
+}

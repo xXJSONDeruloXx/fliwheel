@@ -50,7 +50,7 @@ fn main() {
     }
     let osos = std::fs::read(&args[1]).expect("osos");
     let mut m = Machine::new();
-    m.boot_osos(&osos);
+    m.boot_osos(&osos, [0; 8]);
     let mut insns = 100_000_000u64;
     let mut hist = false;
     let mut floor = false;
