@@ -4438,7 +4438,104 @@ pub enum Stub {
 /// time rather than a correctly clocked one in slow motion. Every recipe still pins this one.
 pub const CLOCK: usize = 75;
 
+/// The host side of a RetailOS-loaded title's imports, kept outside this crate.
+///
+/// A title's OpenGLES runs on the co-processor, which is not emulated, so its calls always come
+/// here; the stubs in this crate were the first model of them and later models have moved past
+/// them. A host may also take any other import RetailOS's own answer to cannot serve, by
+/// [`TitleHost::hosts`]. It is plugged in through [`Machine::title_hosts`].
+pub trait TitleHost: Send {
+    /// Whether this host answers `framework`'s import `ordinal` instead of RetailOS. Asked as a
+    /// title is entered; OpenGLES is always answered here.
+    fn hosts(&self, framework: &str, ordinal: u32) -> bool {
+        let _ = (framework, ordinal);
+        false
+    }
+    /// One import by framework and ordinal, with r0..r3, the stack pointer at the call and the
+    /// machine's microsecond clock. The result goes back to the title in r0.
+    fn call(&mut self, mem: &mut Memory, framework: &str, ordinal: u32, regs: [u32; 4], sp: u32, usec: u32) -> u32;
+    /// 320x240 RGB, top row first.
+    fn framebuffer(&self) -> &[u8];
+    /// How many frames the title has presented.
+    fn frames_presented(&self) -> u64;
+    /// Everything the host holds, for [`Machine::title_park`]; `None` if it cannot be kept.
+    fn save(&self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// Makes the host for a title: a fresh one as RetailOS enters it, given the title's loaded
+/// image, or (with an empty image) the one a [`TitleHost::save`] kept.
+pub type TitleHosts = Box<dyn Fn(&[u8], Option<&[u8]>) -> Option<Box<dyn TitleHost>> + Send>;
+
+/// What a running title keeps on the host, so a machine parked during a game can come back to it.
+///
+/// [`Machine::snapshot`] has the title's code and data, which are guest memory, but not the
+/// imports this machine redirected to itself nor the host answering them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitlePark {
+    /// Framework names, and each trap address with the framework and import it stands for.
+    pub names: Vec<String>,
+    pub traps: Vec<(u32, u32, u32)>,
+    /// Co-processor reloads since the title was entered, see [`Machine::title_running`].
+    pub reloads: u32,
+    pub host: Vec<u8>,
+}
+
+impl TitlePark {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut o = b"TTLPRK1\0".to_vec();
+        let w32 = |o: &mut Vec<u8>, v: u32| o.extend_from_slice(&v.to_le_bytes());
+        w32(&mut o, self.names.len() as u32);
+        for n in &self.names {
+            w32(&mut o, n.len() as u32);
+            o.extend_from_slice(n.as_bytes());
+        }
+        w32(&mut o, self.traps.len() as u32);
+        for &(a, f, g) in &self.traps {
+            w32(&mut o, a);
+            w32(&mut o, f);
+            w32(&mut o, g);
+        }
+        w32(&mut o, self.reloads);
+        w32(&mut o, self.host.len() as u32);
+        o.extend_from_slice(&self.host);
+        o
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<TitlePark> {
+        let mut b = b.strip_prefix(b"TTLPRK1\0")?;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let (h, t) = (b.get(..n)?, b.get(n..)?);
+            b = t;
+            Some(h)
+        };
+        macro_rules! r32 {
+            () => {
+                u32::from_le_bytes(take(4)?.try_into().ok()?)
+            };
+        }
+        let mut names = Vec::new();
+        for _ in 0..r32!() {
+            let n = r32!() as usize;
+            names.push(String::from_utf8(take(n)?.to_vec()).ok()?);
+        }
+        let mut traps = Vec::new();
+        for _ in 0..r32!() {
+            traps.push((r32!(), r32!(), r32!()));
+        }
+        let reloads = r32!();
+        let n = r32!() as usize;
+        let host = take(n)?.to_vec();
+        Some(TitlePark { names, traps, reloads, host })
+    }
+}
+
 pub struct Machine {
+    /// See [`TitleHost`]. `None` keeps this crate's own stubs.
+    pub title_hosts: Option<TitleHosts>,
+    title_host: Option<Box<dyn TitleHost>>,
+    title_frames: u64,
     pub cpu: Cpu,
     /// The **second ARM core**, the PP5021's coprocessor.
     ///
@@ -5190,6 +5287,9 @@ impl Machine {
             reply_posted: None,
             title_pending: None,
             title_gl: false,
+            title_hosts: None,
+            title_host: None,
+            title_frames: 0,
             title_reloads: 0,
             stop_at: Vec::new(),
             retwatch: None,
@@ -8451,8 +8551,11 @@ pub fn install_game_stubs(&mut self, exe_stem: &str, o: GameStubs) -> bool {
                     },
                     return_to,
                 }); }
+                // With a host, only the imports it took were redirected, so every trap is its.
+                let hosted = self.title_gl && self.title_host.is_some();
                 let name = &self.names[fi];
                 let result = match self.stubs.get(&(name.clone(), gi)) {
+                    _ if hosted => self.hosted_call(fi, gi as u32),
                     Some(Stub::Alloc) => self.alloc(self.cpu.regs[0]),
                     Some(Stub::Free { arg }) => {
                         let p = self.cpu.regs[*arg];
@@ -11266,18 +11369,27 @@ impl Machine {
         let Ok(app) = EApp::parse(image) else { return false };
         self.traps.clear();
         self.names.clear();
+        let host = self.title_hosts.as_ref().and_then(|make| make(&app.image, None));
         for (fi, fw) in app.frameworks.iter().enumerate() {
             self.names.push(fw.name.clone());
-            if fw.name != "OpenGLES" {
-                continue;
-            }
             for (gi, &thunk) in fw.thunks.iter().enumerate() {
+                let ours = fw.name == "OpenGLES" || host.as_ref().is_some_and(|h| h.hosts(&fw.name, gi as u32));
+                if !ours {
+                    continue;
+                }
                 let trap = TRAP_BASE + fi as u32 * TRAP_STRIDE + gi as u32 * 4;
                 let literal = thunk.wrapping_add(8).wrapping_add(self.mem.read32(thunk) & 0xfff);
                 self.mem.write32(literal, trap);
                 self.traps.insert(trap, (fi, gi));
             }
         }
+        self.take_title_traps();
+        self.title_host = host;
+        true
+    }
+
+    /// The machine's side of a title whose traps are in place: stubs, a fresh GL.
+    fn take_title_traps(&mut self) {
         self.trap_lo = self.traps.keys().copied().min().unwrap_or(u32::MAX);
         self.trap_hi = self.traps.keys().copied().max().unwrap_or(0);
         self.install_gl_stubs();
@@ -11301,14 +11413,67 @@ impl Machine {
         self.framebuffer.fill(0);
         self.title_gl = true;
         self.title_reloads = self.mem.bcm.as_ref().map_or(0, |b| b.reloads);
+        self.title_host = None;
+        self.title_frames = 0;
+    }
+
+    /// Whether RetailOS has loaded a title and not yet entered it: no snapshot can be kept then,
+    /// as the entry that redirects its imports would never be seen.
+    pub fn title_loading(&self) -> bool {
+        self.title_pending.is_some()
+    }
+
+    /// The last title's host side, to keep beside a [`Machine::snapshot`] taken during a game.
+    /// `None` when there was no title, while one is loading, or when its host cannot be kept.
+    pub fn title_park(&self) -> Option<TitlePark> {
+        if !self.title_gl || self.title_pending.is_some() {
+            return None;
+        }
+        let host = self.title_host.as_ref()?.save()?;
+        let mut traps: Vec<(u32, u32, u32)> =
+            self.traps.iter().map(|(&a, &(f, g))| (a, f as u32, g as u32)).collect();
+        traps.sort_unstable();
+        let reloads = self.mem.bcm.as_ref().map_or(0, |b| b.reloads).wrapping_sub(self.title_reloads);
+        Some(TitlePark { names: self.names.clone(), traps, reloads, host })
+    }
+
+    /// Put back what [`Machine::title_park`] kept, after [`Machine::restore`] of the snapshot it was
+    /// taken with. The title's imports in guest memory already point at the traps.
+    pub fn title_unpark(&mut self, t: &TitlePark) -> bool {
+        let Some(r) = self.title_hosts.as_ref().and_then(|make| make(&[], Some(&t.host))) else {
+            return false;
+        };
+        self.names = t.names.clone();
+        self.traps = t.traps.iter().map(|&(a, f, g)| (a, (f as usize, g as usize))).collect();
+        self.take_title_traps();
+        self.title_reloads = self.mem.bcm.as_ref().map_or(0, |b| b.reloads).wrapping_sub(t.reloads);
+        self.title_frames = r.frames_presented();
+        self.framebuffer.copy_from_slice(r.framebuffer());
+        self.title_host = Some(r);
         true
+    }
+
+    /// One import of the running title, answered by its [`TitleHost`].
+    fn hosted_call(&mut self, fi: usize, ordinal: u32) -> u32 {
+        let regs = [self.cpu.regs[0], self.cpu.regs[1], self.cpu.regs[2], self.cpu.regs[3]];
+        let sp = self.cpu.regs[13];
+        let Some(r) = self.title_host.as_mut() else { return 0 };
+        let usec = self.mem.usec;
+        let ret = r.call(&mut self.mem, &self.names[fi], ordinal, regs, sp, usec);
+        let frames = r.frames_presented();
+        if frames != self.title_frames {
+            self.title_frames = frames;
+            self.frames_presented += 1;
+            self.framebuffer.copy_from_slice(r.framebuffer());
+        }
+        ret
     }
 
     /// Whether a title RetailOS loaded is still running with this machine's renderer.
     ///
     /// Its GL state (the traps its imports point at, its textures, its matrices) lives on the
     /// host and not in [`Machine::snapshot`], so a machine parked now would come back with the
-    /// title calling into nothing. RetailOS loads the co-processor twice per title: its renderer
+    /// title calling into nothing unless [`Machine::title_park`] is kept beside it. RetailOS loads the co-processor twice per title: its renderer
     /// right after the title is entered, and its own firmware again once the title has quit.
     pub fn title_running(&self) -> bool {
         self.title_gl && self.mem.bcm.as_ref().map_or(0, |b| b.reloads).wrapping_sub(self.title_reloads) < 2

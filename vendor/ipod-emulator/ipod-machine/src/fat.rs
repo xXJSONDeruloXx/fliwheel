@@ -593,6 +593,25 @@ impl Fat32 {
         Ok(out)
     }
 
+    /// The entry at `path` (`/`-separated from the root, in any case), if there is one.
+    pub fn lookup(&mut self, path: &str) -> Result<Option<FatPath>, String> {
+        let mut cluster = self.root_cluster;
+        let mut found: Option<FatPath> = None;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            if let Some(f) = &found {
+                if !f.is_dir {
+                    return Ok(None);
+                }
+                cluster = f.first;
+            }
+            let Some(e) = self.dir_entries(cluster)?.into_iter().find(|e| e.name.eq_ignore_ascii_case(part)) else {
+                return Ok(None);
+            };
+            found = Some(FatPath { path: part.to_string(), first: e.first, size: e.size, is_dir: e.is_dir });
+        }
+        Ok(found)
+    }
+
     /// A file's bytes, bounded by its recorded size as well as by the chain's end.
     pub fn read_file(&mut self, first: u32, size: u32) -> Result<Vec<u8>, String> {
         let mut buf = Vec::with_capacity(size as usize);
