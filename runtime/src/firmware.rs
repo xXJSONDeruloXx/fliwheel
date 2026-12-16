@@ -137,8 +137,44 @@ fn placeholder_app() -> EApp {
 /// Held by a running machine until it has parked, so the next one opens the drive after it.
 static RUNNING: Mutex<()> = Mutex::new(());
 
+/// A computer has the drive (USB disk mode); see [`lend_to_usb`].
+static ON_USB: AtomicBool = AtomicBool::new(false);
+
+/// Hand the drive to a computer, as a real iPod does when it is plugged in: `false` if one has
+/// it already. From here no iPod starts; `stop` stops one that is running, this waits until it
+/// has parked, then forgets the parked session: the computer is about to change the drive under
+/// it, and RetailOS reads a synced iTunesDB and its game keys only as it boots.
+pub fn lend_to_usb(dir: &Path, stop: impl FnOnce()) -> bool {
+    if ON_USB.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    stop();
+    drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    forget_parked(&drive_path(dir));
+    true
+}
+
+/// The computer has let go of the drive.
+pub fn back_from_usb() {
+    ON_USB.store(false, Ordering::SeqCst);
+}
+
+pub fn on_usb() -> bool {
+    ON_USB.load(Ordering::SeqCst)
+}
+
+/// The FireWire GUID and serial number this iPod presents: its boot ROM's identity, which
+/// RetailOS binds synced game keys to.
+pub fn identity() -> Result<([u8; 8], String), String> {
+    let id = ipod_machine::nor::Source::default().identity()?;
+    Ok((id.guid.to_be_bytes(), id.serial.unwrap_or_default()))
+}
+
 pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, String> {
     drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    if on_usb() {
+        return Err("The iPod is connected to a computer. Eject it there first.".into());
+    }
     // With no machine on the drive: a game added now is listed only by a fresh boot.
     match crate::drive_games::install(drive, 512, 1, games) {
         Ok(added) if !added.is_empty() => {
@@ -151,7 +187,8 @@ pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, Str
     let app = placeholder_app();
     let mut m = Machine::new(&app, RAM_BASE, RAM_SIZE);
     m.mem.second_core = true;
-    // Titles from the library are installed already decrypted.
+    // Titles from the library are installed already decrypted; ones a computer synced are
+    // decrypted by RetailOS's own FairPlay, and both draw with the app's renderer.
     m.plain_eapp = Some(ipod_machine::PlainEapp::RETAIL_1_3_5_5G);
     m.reply_posted = Some(Machine::RETAIL_1_3_REPLY_POSTED);
     let bundles = games.iter().filter(|g| g.platforms.contains(&1) && !g.locked.contains(&1)).map(|g| g.dir.clone()).collect();

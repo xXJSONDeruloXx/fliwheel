@@ -1,8 +1,8 @@
 //! Boot RetailOS headless and save screenshots: `fwboot DATA_DIR OUT_DIR [script]`.
 //! FWBOOT_LIBRARY names a games folder to put on the drive before it boots; FWBOOT_NANO=1 runs
 //! the nano 3G.
-//! The script is `;`-separated: `wait SECS`, `shot NAME`, `press BUTTON`, `turn STEPS`, `spin STEPS`,
-//! `drag STEPS`, `lift`.
+//! The script is `;`-separated: `wait SECS`, `shot NAME`, `press BUTTON`, `hold BUTTON SECS`,
+//! `turn STEPS`, `spin STEPS`, `drag STEPS`, `lift`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -57,6 +57,14 @@ fn main() {
             "press" => {
                 let b = firmware::wheel_button(arg).expect("button");
                 link.push(WheelEvent::Button(b, true));
+                link.push(WheelEvent::Button(b, false));
+            }
+            // hold BUTTON SECS: press it and let go after SECS.
+            "hold" => {
+                let (name, secs) = arg.split_once(' ').expect("hold BUTTON SECS");
+                let b = firmware::wheel_button(name).expect("button");
+                link.push(WheelEvent::Button(b, true));
+                std::thread::sleep(Duration::from_secs_f64(secs.parse().unwrap()));
                 link.push(WheelEvent::Button(b, false));
             }
             // spin N: N wheel steps the way the app sends them (the finger lifts when idle).

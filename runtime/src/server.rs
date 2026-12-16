@@ -1388,28 +1388,119 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
 pub const USBIP_ADDR: &str = "127.0.0.1:3241";
 /// The nano's bus id on that server.
 pub const NANO_BUSID: &str = "1-1";
+/// The 5.5G's.
+pub const IPOD_BUSID: &str = "1-2";
 
-/// The emulated iPods a computer can attach as if plugged in: the nano, once its drive exists.
-struct UsbExports(Arc<Shared>);
+/// An emulated iPod a computer can attach.
+#[derive(Clone, Copy)]
+enum UsbIpod {
+    Nano,
+    Video,
+}
 
-impl usbip::Exports for UsbExports {
-    fn list(&self) -> Vec<usbip::Info> {
-        let dir = nano3g::dir(&self.0.opts.data_dir);
-        if nano3g::is_ready(&dir) && !nano3g::on_usb() {
-            vec![ipod_usb::info(&ipod_usb::NANO3G, NANO_BUSID)]
-        } else {
-            Vec::new()
+impl UsbIpod {
+    const ALL: [UsbIpod; 2] = [UsbIpod::Nano, UsbIpod::Video];
+
+    fn busid(self) -> &'static str {
+        match self {
+            UsbIpod::Nano => NANO_BUSID,
+            UsbIpod::Video => IPOD_BUSID,
         }
     }
 
-    fn import(&self, busid: &str) -> Option<(usbip::Info, Box<dyn usbip::Device>)> {
-        let dir = nano3g::dir(&self.0.opts.data_dir);
-        if busid != NANO_BUSID || !nano3g::is_ready(&dir) {
-            return None;
+    fn model(self) -> &'static ipod_usb::Model {
+        match self {
+            UsbIpod::Nano => &ipod_usb::NANO3G,
+            UsbIpod::Video => &ipod_usb::IPOD_5_5G,
         }
+    }
+
+    fn session_id(self) -> &'static str {
+        match self {
+            UsbIpod::Nano => NANO3G_ID,
+            UsbIpod::Video => FIRMWARE_ID,
+        }
+    }
+
+    fn dir(self, data_dir: &Path) -> PathBuf {
+        match self {
+            UsbIpod::Nano => nano3g::dir(data_dir),
+            UsbIpod::Video => firmware::dir(data_dir),
+        }
+    }
+
+    fn drive(self, dir: &Path) -> PathBuf {
+        match self {
+            UsbIpod::Nano => nano3g::drive_path(dir),
+            UsbIpod::Video => firmware::drive_path(dir),
+        }
+    }
+
+    fn ready(self, dir: &Path) -> bool {
+        match self {
+            UsbIpod::Nano => nano3g::is_ready(dir),
+            UsbIpod::Video => firmware::is_ready(dir),
+        }
+    }
+
+    fn on_usb(self) -> bool {
+        match self {
+            UsbIpod::Nano => nano3g::on_usb(),
+            UsbIpod::Video => firmware::on_usb(),
+        }
+    }
+
+    fn lend(self, dir: &Path, stop: impl FnOnce()) -> bool {
+        match self {
+            UsbIpod::Nano => nano3g::lend_to_usb(dir, stop),
+            UsbIpod::Video => firmware::lend_to_usb(dir, stop),
+        }
+    }
+
+    fn back(self) {
+        match self {
+            UsbIpod::Nano => nano3g::back_from_usb(),
+            UsbIpod::Video => firmware::back_from_usb(),
+        }
+    }
+
+    /// The FireWire GUID and serial number it presents: the nano's come from its drive, the
+    /// 5.5G's from its boot ROM.
+    fn identity(self, drive: &Path) -> Result<([u8; 8], String), String> {
+        match self {
+            UsbIpod::Nano => n3g::mkdisk::guid(drive)
+                .map(|g| (g, ipod_usb::serial_number(&ipod_usb::NANO3G, g)))
+                .map_err(|e| e.to_string()),
+            UsbIpod::Video => firmware::identity(),
+        }
+    }
+}
+
+/// The emulated iPods a computer can attach as if plugged in, while Apple's firmware is on and
+/// each one's drive exists.
+struct UsbExports(Arc<Shared>);
+
+impl UsbExports {
+    fn offered(&self) -> impl Iterator<Item = (UsbIpod, PathBuf)> + '_ {
+        let on = self.0.settings.lock().unwrap().firmware;
+        UsbIpod::ALL
+            .into_iter()
+            .filter(move |_| on)
+            .map(|d| (d, d.dir(&self.0.opts.data_dir)))
+            .filter(|(d, dir)| d.ready(dir))
+    }
+}
+
+impl usbip::Exports for UsbExports {
+    fn list(&self) -> Vec<usbip::Info> {
+        self.offered().filter(|(d, _)| !d.on_usb()).map(|(d, _)| ipod_usb::info(d.model(), d.busid())).collect()
+    }
+
+    fn import(&self, busid: &str) -> Option<(usbip::Info, Box<dyn usbip::Device>)> {
+        let (dev, dir) = self.offered().find(|(d, _)| d.busid() == busid)?;
         let shared = self.0.clone();
-        let lent = nano3g::lend_to_usb(&dir, || {
-            let running = shared.session.lock().unwrap().as_ref().is_some_and(|s| s.id == NANO3G_ID);
+        let lent = dev.lend(&dir, || {
+            let running = shared.session.lock().unwrap().as_ref().is_some_and(|s| s.id == dev.session_id());
             if running {
                 stop_session(&shared);
             }
@@ -1417,25 +1508,30 @@ impl usbip::Exports for UsbExports {
         if !lent {
             return None;
         }
-        let drive = nano3g::drive_path(&dir);
-        match n3g::mkdisk::guid(&drive).and_then(|g| ipod_usb::IpodDisk::open(&ipod_usb::NANO3G, &drive, g)) {
+        let drive = dev.drive(&dir);
+        let name = dev.model().name;
+        let disk = dev
+            .identity(&drive)
+            .and_then(|(guid, serial)| ipod_usb::IpodDisk::open(dev.model(), &drive, guid, serial).map_err(|e| e.to_string()));
+        match disk {
             Ok(disk) => {
-                info!("iPod nano: connected to a computer over USB");
-                push_event(&shared, json!({"a": "usb", "on": true}));
-                Some((ipod_usb::info(&ipod_usb::NANO3G, NANO_BUSID), Box::new(Lent { disk, shared, back: false })))
+                info!("{name}: connected to a computer over USB");
+                push_event(&shared, json!({"a": "usb", "on": true, "id": dev.session_id()}));
+                Some((ipod_usb::info(dev.model(), dev.busid()), Box::new(Lent { disk, dev, shared, back: false })))
             }
             Err(e) => {
-                warn!("iPod nano: cannot lend the drive: {e}");
-                nano3g::back_from_usb();
+                warn!("{name}: cannot lend the drive: {e}");
+                dev.back();
                 None
             }
         }
     }
 }
 
-/// The nano's drive while a computer has it.
+/// An iPod's drive while a computer has it.
 struct Lent {
     disk: ipod_usb::IpodDisk,
+    dev: UsbIpod,
     shared: Arc<Shared>,
     /// The drive was given back (the computer ejected it or let go).
     back: bool,
@@ -1445,9 +1541,9 @@ impl Lent {
     fn give_back(&mut self) {
         if !self.back {
             self.back = true;
-            nano3g::back_from_usb();
-            info!("iPod nano: disconnected from the computer");
-            push_event(&self.shared, json!({"a": "usb", "on": false}));
+            self.dev.back();
+            info!("{}: disconnected from the computer", self.dev.model().name);
+            push_event(&self.shared, json!({"a": "usb", "on": false, "id": self.dev.session_id()}));
         }
     }
 }

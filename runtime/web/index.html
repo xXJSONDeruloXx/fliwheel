@@ -580,6 +580,8 @@ function onAudio(m) {
   else if (m.a === "mpause") { if (m.v) music.pause(); else music.play().catch(() => {}); }
   // The game quit to the iPod's menu through its own Exit: back to the library.
   else if (m.a === "exit") { if (mode === "game") exitGame(); }
+  // A computer took the nano's drive over USB, as it would a real one's: leave it to it.
+  else if (m.a === "usb") { if (m.on && mode === "game" && current && current.id === m.id) lentToComputer(current.title); }
   else if (m.a === "fps") $("fps").textContent = m.t || (m.v.toFixed(1) + " fps");
   // Rewinding (from this page or the wheel's screen): show what's left, and keep the
   // music still until the steps stop coming.
@@ -1026,6 +1028,14 @@ document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e
 }));
 function menuMove(n) { sel = Math.max(0, Math.min(games.length - 1, sel + n)); drawMenu(); }
 function menuToggle() { const g = games[sel]; if (g && g.p.length > 1) { plat[g.id] = plat[g.id] === 1 ? 2 : 1; drawMenu(); } }
+function lentToComputer(name) {
+  if (ipod) {
+    exitGame().then(() => ipod.message(name, "Connected to a computer.", "Eject it there to use it here."));
+    return;
+  }
+  showMsg(`${name} is connected to a computer. Eject it there to use it here.`);
+  setTimeout(() => { showMsg(""); exitGame(); }, 3500);
+}
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "flex" : "none"; }
 
 // ---------- start-up and transitions ----------

@@ -33,6 +33,16 @@ pub const NANO3G: Model = Model {
     serial_suffix: "Y0R",
 };
 
+/// The iPod (5th generation, late 2006: the 5.5G) running RetailOS 1.3 (updater family 25). Its
+/// serial is the one its firmware shows, from the machine's identity.
+pub const IPOD_5_5G: Model = Model {
+    name: "iPod",
+    product: 0x1209,
+    block: 512,
+    sysinfo: include_str!("../usb/ipod5.5g-SysInfoExtended.plist"),
+    serial_suffix: "",
+};
+
 const BULK_IN: u8 = 0x81;
 const BULK_OUT: u8 = 0x02;
 const MAX_PACKET: u16 = 512;
@@ -61,8 +71,8 @@ pub fn guid_hex(guid: [u8; 8]) -> String {
 }
 
 /// The device's SysInfoExtended, without indentation: pages 0xC2..=0xFF hold at most 62 chunks.
-pub fn sysinfo_extended(model: &Model, guid: [u8; 8]) -> String {
-    let doc = model.sysinfo.replace("{GUID}", &guid_hex(guid)).replace("{SERIAL}", &serial_number(model, guid));
+pub fn sysinfo_extended(model: &Model, guid: [u8; 8], serial: &str) -> String {
+    let doc = model.sysinfo.replace("{GUID}", &guid_hex(guid)).replace("{SERIAL}", serial);
     let mut out: String = doc.lines().map(|l| l.trim_start()).collect::<Vec<_>>().join("\n");
     out.push('\n');
     out
@@ -108,7 +118,7 @@ pub struct IpodDisk {
 }
 
 impl IpodDisk {
-    pub fn open(model: &'static Model, drive: &Path, guid: [u8; 8]) -> std::io::Result<IpodDisk> {
+    pub fn open(model: &'static Model, drive: &Path, guid: [u8; 8], serial: String) -> std::io::Result<IpodDisk> {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(drive)?;
         let blocks = file.metadata()?.len() / model.block as u64;
         Ok(IpodDisk {
@@ -116,8 +126,8 @@ impl IpodDisk {
             model,
             blocks,
             guid,
-            serial: serial_number(model, guid),
-            sysx: sysinfo_extended(model, guid).into_bytes(),
+            sysx: sysinfo_extended(model, guid, &serial).into_bytes(),
+            serial,
             phase: Phase::Command,
             sense: (0, 0, 0),
             ejected: false,
@@ -469,7 +479,7 @@ mod tests {
     fn disk() -> (IpodDisk, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("fliwheel-usb-test-{}.img", std::process::id()));
         std::fs::write(&path, vec![0u8; 64 * 4096]).unwrap();
-        (IpodDisk::open(&NANO3G, &path, GUID).unwrap(), path)
+        (IpodDisk::open(&NANO3G, &path, GUID, serial_number(&NANO3G, GUID)).unwrap(), path)
     }
 
     #[test]
@@ -481,7 +491,7 @@ mod tests {
             doc.extend(inquiry(&mut d, p));
         }
         let doc = String::from_utf8(doc).unwrap();
-        assert_eq!(doc, sysinfo_extended(&NANO3G, GUID));
+        assert_eq!(doc, sysinfo_extended(&NANO3G, GUID, &serial_number(&NANO3G, GUID)));
         assert!(doc.trim_end().ends_with("</plist>"));
         assert!(doc.contains("<string>000A27006B2228FF</string>"));
         assert!(doc.contains("<key>UpdaterFamilyID</key>\n<integer>26</integer>"));
