@@ -32,6 +32,7 @@ pub fn install(drive: &Path, block: u64, platform: u32, games: &[Game]) -> Resul
         return Ok(Vec::new());
     }
     let mut vol = Fat32::open_blocks(drive, block)?;
+    vol.fill_from_top();
     let dir = vol.mkdir_p(GAMES_DIR)?;
     let cluster = vol.cluster_size();
     let mut free = vol.free_clusters()?;

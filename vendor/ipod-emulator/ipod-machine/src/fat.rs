@@ -50,6 +50,9 @@ pub struct Fat32 {
     /// Where the next free-cluster search starts. A hint, never a guarantee — a wrapped search
     /// checks everything before reporting the volume full.
     next_free: u32,
+    /// Allocate from the end of the volume down (see [`Fat32::fill_from_top`]): below this
+    /// cluster, where the last downward search stopped.
+    top: Option<u32>,
 }
 
 /// End-of-chain marker written into the FAT. Anything `>= 0x0fff_fff8` is end-of-chain on read.
@@ -170,7 +173,19 @@ impl Fat32 {
             first_data_sector,
             total_clusters,
             next_free: 2,
+            top: None,
         })
+    }
+
+    /// Put what this volume writes from here on at the end of the volume, leaving its first
+    /// clusters free.
+    ///
+    /// RetailOS takes the first free cluster for each one it allocates, scanning the FAT from the
+    /// start every time. Games copied in from the start would push that free cluster past every
+    /// one of them, and a game that creates its save files waits on a scan of the whole library
+    /// for each cluster: tens of seconds per cluster on a nano with three gigabytes of games.
+    pub fn fill_from_top(&mut self) {
+        self.top = Some(self.total_clusters + 2);
     }
 
     fn cluster_bytes(&self) -> usize {
@@ -251,31 +266,59 @@ impl Fat32 {
         // between seconds and hours, on the path that writes a whole Rockbox install.
         const BLOCK: usize = 64 * 1024;
         let last = self.total_clusters + 2;
-        let mut c = self.next_free.max(2);
-        let mut wrapped = false;
-        while got.len() < n {
-            if c >= last {
-                if wrapped {
-                    return Err(format!("the volume is full — {n} clusters wanted"));
-                }
-                wrapped = true;
-                c = 2;
-            }
-            let at =
-                self.base + (self.reserved as u64 * self.bytes_per_sector as u64) + c as u64 * 4;
-            let want = (BLOCK / 4).min((last - c) as usize);
-            let block = self.read_at(at, want * 4)?;
-            for (i, e) in block.chunks_exact(4).enumerate() {
-                if le32(e, 0) & 0x0fff_ffff == 0 {
-                    got.push(c + i as u32);
-                    if got.len() == n {
-                        break;
+        if let Some(top) = self.top {
+            // Downward, block by block, from where the last search stopped; the chain still runs
+            // upward through what was found.
+            let mut end = top;
+            while got.len() < n && end > 2 {
+                let start = end.saturating_sub((BLOCK / 4) as u32).max(2);
+                let at = self.base
+                    + (self.reserved as u64 * self.bytes_per_sector as u64)
+                    + start as u64 * 4;
+                let block = self.read_at(at, (end - start) as usize * 4)?;
+                for (i, e) in block.chunks_exact(4).enumerate().rev() {
+                    if le32(e, 0) & 0x0fff_ffff == 0 {
+                        got.push(start + i as u32);
+                        if got.len() == n {
+                            break;
+                        }
                     }
                 }
+                end = start;
             }
-            c += want as u32;
+            if got.len() < n {
+                return Err(format!("the volume is full — {n} clusters wanted"));
+            }
+            self.top = got.last().copied();
+            got.reverse();
+        } else {
+            let mut c = self.next_free.max(2);
+            let mut wrapped = false;
+            while got.len() < n {
+                if c >= last {
+                    if wrapped {
+                        return Err(format!("the volume is full — {n} clusters wanted"));
+                    }
+                    wrapped = true;
+                    c = 2;
+                }
+                let at = self.base
+                    + (self.reserved as u64 * self.bytes_per_sector as u64)
+                    + c as u64 * 4;
+                let want = (BLOCK / 4).min((last - c) as usize);
+                let block = self.read_at(at, want * 4)?;
+                for (i, e) in block.chunks_exact(4).enumerate() {
+                    if le32(e, 0) & 0x0fff_ffff == 0 {
+                        got.push(c + i as u32);
+                        if got.len() == n {
+                            break;
+                        }
+                    }
+                }
+                c += want as u32;
+            }
+            self.next_free = got.last().copied().unwrap_or(2) + 1;
         }
-        self.next_free = got.last().copied().unwrap_or(2) + 1;
         let zero = vec![0u8; self.cluster_bytes()];
         for (i, &cl) in got.iter().enumerate() {
             let next = got.get(i + 1).copied().unwrap_or(EOC);
