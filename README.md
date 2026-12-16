@@ -70,14 +70,17 @@ ships no games and no keys: you bring the copies you own.
   sparse 8 GiB file that takes about 15 MB. Quitting parks the iPod, so it
   picks up where you left it, and its clock follows the computer's. It runs on
   the machine from [ipod-emulator](https://github.com/siggifly/ipod-emulator),
-  vendored in `vendor/ipod-emulator`; Settings can hide it.
+  vendored in `vendor/ipod-emulator`; Settings can hide it. A computer can sync
+  it like a real iPod (see
+  [Sync an iPod with a computer](#sync-an-ipod-with-a-computer)).
 - **iPod nano Firmware:** the iPod nano 3G's RetailOS 1.1.3 on fliwheel's own
   S5L8702 emulator (`n3g/`): its menus, Clocks, Calendars, Notes, Stopwatch and
   the built-in iPod Quiz, Klondike and Vortex. Apple shipped this OS encrypted,
   so it needs your own decrypted `osos-1.1.3.bin` (10,790,256 bytes) in a
   library folder; the first start then downloads the nano's firmware bundle from
   Apple (61 MB) for its drive. The first boot takes about 20 seconds; after that
-  quitting parks the nano like the 5.5G.
+  quitting parks the nano like the 5.5G. A computer can sync it like a real nano
+  (see [Sync an iPod with a computer](#sync-an-ipod-with-a-computer)).
 - **Android:** full screen, the handheld's own buttons and sticks work, and on
   dual-screen handhelds the game shows on the top screen with the wheel on the
   bottom one. Copy games to
@@ -270,6 +273,47 @@ results screen in a short run (musika needs at least 51 seconds).
 The `FLIWHEEL_*` namespace is canonical for runtime options and scripts. The
 runtime still accepts historical `CLICKY_*` aliases through one compatibility
 shim; current documentation and launchers use only the fliwheel names.
+
+## Sync an iPod with a computer
+
+While fliwheel runs, it offers its emulated iPods as USB devices over USB/IP on
+`127.0.0.1:3241` (`FLIWHEEL_USBIP` sets another address, `off` turns it off):
+the iPod 5.5G on bus `1-2` and the iPod nano 3G on `1-1`, each once its drive
+exists. Attached, each is the iPod a computer expects: Apple's USB ids, the
+drive in the iPod's own block size, and the SysInfoExtended and serial number
+that sync tools read to identify it, with the FireWire GUID its firmware runs
+under. The 5.5G is a MA450 on firmware 1.3 (updater family 25), the nano an
+8 GB MA980 on 1.1.3 (family 26). An iPod pauses in fliwheel while a computer
+has it, and boots afresh after the computer ejects it, as a real one does after
+a sync.
+
+- **Windows:** install [usbip-win2](https://github.com/vadimgrn/usbip-win2),
+  then run `usbip --tcp-port 3241 attach -r 127.0.0.1 -b 1-2` (`-b 1-1` for the
+  nano). The iPod shows up as the removable drive IPOD; eject it with Safely
+  Remove.
+- **Linux:** `sudo modprobe vhci-hcd`, then
+  `sudo usbip --tcp-port 3241 attach -r 127.0.0.1 -b 1-2`; after unmounting,
+  eject it (`eject /dev/sdX`) and `sudo usbip detach -p <port>` (`usbip port`
+  lists it).
+
+With it attached, [iOpenPod](https://github.com/TheRealSavi/iOpenPod) (2.1 or
+later) sees an iPod 5.5th Gen or an iPod nano 3rd Gen, and its Games page
+installs the
+[Clickwheel Games Preservation Project](https://github.com/Olsro/ipodclickwheelgamespreservationproject)'s
+games as they are, still encrypted, together with the authorization store that
+unlocks them for this iPod's GUID. Eject, start the iPod Firmware or the iPod
+nano Firmware, and the games are under Extras → Games; the emulated iPod
+decrypts them with Apple's own FairPlay code, as a real one does. The first
+boot after a sync shows a white screen for about a minute while RetailOS sets
+up FairPlay for the synced library.
+
+Synced this way from iOpenPod 2.1.4, the 5.5G takes all 56 of the project's
+titles for it (the 49 shared with the nano and the 5G-only ones such as LOST,
+musika, Royal Solitaire and Vortex), and every one tried plays. The nano takes
+its 49, and 47 play; Spore Origins and Tiger Woods PGA TOUR stop on their
+loading screens on the emulated nano, decrypted or not, but play on the 5.5G.
+RetailOS keeps its settings in memory and the app parks it rather than turning
+it off, so after a sync the 5.5G asks for its language again.
 
 ## Purchased (FairPlay) titles
 
