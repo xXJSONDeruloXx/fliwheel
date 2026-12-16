@@ -31,6 +31,13 @@ const TICK: f64 = 12e6 * 0.010;
 /// 4 positions after a touch (moves under 6 at a time go to a dead-zone count that is dropped
 /// at 4, 0x08083bfc); after that the games move a letter or card per 4 positions.
 const CHUNK: i32 = 4;
+/// Positions each row of [`Wheel::scroll`] turns. A row is one press of fliwheel's wheel (8 of
+/// its steps, 30 degrees of a dragged finger), and the app hands a 5G game 8 positions a press:
+/// its Bejeweled moves the gem selector two gems. Measured on the nano's Bejeweled, 4 a row
+/// moved one gem, 6 moves two and 8 moved three (the lead-in counts too). With 4, Bubble Bash's
+/// menus, which want more travel a row than Bejeweled's selector, hardly moved at all; with 6
+/// they move a row a press. RetailOS's own lists take their rows from [`Wheel::menu_rows`].
+const ROW_POSITIONS: i32 = 6;
 const UNTOUCH: f64 = 12e6 * 0.15;
 /// A game counts a turn only once the finger has been down for two of its wheel reads (about
 /// 35 ms apart), and then also ignores the first 4 positions, so [`Wheel::scroll`] turns its
@@ -186,7 +193,7 @@ impl Wheel {
     }
 
     /// Scroll a menu by `rows` (clockwise positive): the finger lands, turns the 4 positions
-    /// RetailOS takes for jitter after [`LEAD_IN`], then 4 positions (one row) every
+    /// RetailOS takes for jitter after [`LEAD_IN`], then [`ROW_POSITIONS`] (one row) every
     /// [`ROW_GAP`], and lifts [`ROW_LINGER`] after the last.
     pub fn scroll(&mut self, rows: i32, now: f64) {
         if rows == 0 || self.host_touch {
@@ -259,7 +266,7 @@ impl Wheel {
             let dir = self.rows.signum();
             self.rows -= dir;
             self.menu_rows += dir;
-            self.pending_steps += CHUNK * dir;
+            self.pending_steps += ROW_POSITIONS * dir;
             self.row_at = now + ROW_GAP;
             self.untouch_at = if self.rows == 0 { now + ROW_LINGER } else { f64::INFINITY };
         }
