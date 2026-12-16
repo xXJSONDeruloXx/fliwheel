@@ -582,13 +582,7 @@ impl Fat32 {
                     lfn.push((e[0] & 0x3f, String::from_utf16_lossy(&u)));
                     continue;
                 }
-                let base = String::from_utf8_lossy(&e[0..8]).trim_end().to_string();
-                let ext = String::from_utf8_lossy(&e[8..11]).trim_end().to_string();
-                let mut name = if ext.is_empty() {
-                    base
-                } else {
-                    format!("{base}.{ext}")
-                };
+                let mut name = short_name_of(e);
                 if !lfn.is_empty() {
                     lfn.sort_by_key(|(i, _)| *i);
                     let joined: String = lfn.iter().map(|(_, p)| p.as_str()).collect();
@@ -707,10 +701,15 @@ impl Fat32 {
     }
 }
 
+/// An entry's 8.3 name, in lower case where its case flags say (byte 12: 0x08 the name, 0x10 the
+/// extension), as Windows writes `audio/bad.wav` with no long name.
 fn short_name_of(e: &[u8]) -> String {
-    let base: String = e[..8].iter().map(|&b| b as char).collect();
-    let ext: String = e[8..11].iter().map(|&b| b as char).collect();
-    let (base, ext) = (base.trim_end(), ext.trim_end());
+    let part = |b: &[u8], lower: bool| -> String {
+        let s: String = b.iter().map(|&b| b as char).collect();
+        let s = s.trim_end();
+        if lower { s.to_ascii_lowercase() } else { s.to_string() }
+    };
+    let (base, ext) = (part(&e[..8], e[12] & 0x08 != 0), part(&e[8..11], e[12] & 0x10 != 0));
     if ext.is_empty() {
         base.to_string()
     } else {
