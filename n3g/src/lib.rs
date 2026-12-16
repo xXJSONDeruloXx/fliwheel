@@ -356,6 +356,12 @@ impl Bus {
                 }
                 _ => {}
             },
+            // I2SCLKCON: bit 1 reports the I2S clock stopped once bit 0 has turned it off. The
+            // audio driver waits for it when it shuts the I2S down, as a game does when it quits.
+            0x3ca0_0000 if a & 0xfff == 0 => {
+                let v = self.regs.get(&a).copied().unwrap_or(0);
+                return (v & !2) | if v & 1 == 0 { 2 } else { 0 };
+            }
             0x3820_0000 => return self.dmac[0].read(a & 0xfff),
             0x3990_0000 => return self.dmac[1].read(a & 0xfff),
             0x3c50_0000 => {
