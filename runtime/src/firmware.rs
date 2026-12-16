@@ -25,6 +25,8 @@ const FB_FRONT: u32 = 0x000e_0000;
 const TITLE_IDLE_USEC: u32 = 500_000;
 /// How long after a title's last frame a stop still counts as during the game.
 const TITLE_GONE_USEC: u32 = 10_000_000;
+/// Marks a park taken during a game (see [`park`]).
+const TITLE_MARK: &[u8; 8] = b"TTLPARK1";
 const RAM_BASE: u32 = 0x1100_0000;
 const RAM_SIZE: usize = 0x0080_0000;
 const SLICE: usize = 250_000;
@@ -152,6 +154,8 @@ pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, Str
     // Titles from the library are installed already decrypted.
     m.plain_eapp = Some(ipod_machine::PlainEapp::RETAIL_1_3_5_5G);
     m.reply_posted = Some(Machine::RETAIL_1_3_REPLY_POSTED);
+    let bundles = games.iter().filter(|g| g.platforms.contains(&1) && !g.locked.contains(&1)).map(|g| g.dir.clone()).collect();
+    m.title_hosts = Some(crate::title_host::hosts(drive, bundles));
     ipod_machine::map_hardware(&mut m, true);
     ipod_machine::seed_chip_id(&mut m);
 
@@ -188,8 +192,14 @@ pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, Str
     // drive moves on, and a stale snapshot paired with a newer drive is what makes RetailOS say
     // its disk needs restoring.
     let parked = park_path(drive);
-    let resumed = std::fs::read(&parked).ok().is_some_and(|b| unpark(&mut m, &b));
+    let saved = std::fs::read(&parked).ok();
+    let resumed = saved.as_ref().is_some_and(|b| unpark(&mut m, b));
     let _ = std::fs::remove_file(&parked);
+    if saved.is_some() && !resumed {
+        // The refusal may come after part of the machine was overwritten: start again clean.
+        warn!("firmware: the parked iPod could not be resumed; booting afresh");
+        return build(drive, games);
+    }
     if resumed {
         info!("firmware: resumed the parked iPod");
         // A retune is this session's judgement of the host, not part of the iPod.
@@ -231,14 +241,31 @@ fn save_screen(m: &Machine, drive: &Path) {
 
 /// Restore a parked machine (see [`park`] for the layout).
 fn unpark(m: &mut Machine, b: &[u8]) -> bool {
-    let Some(tail) = b.len().checked_sub(8) else { return false };
+    let Some(mut tail) = b.len().checked_sub(8) else { return false };
     let n = u64::from_le_bytes(b[tail..].try_into().unwrap()) as usize;
+    let mut title = None;
+    if tail >= 16 && &b[tail - 8..tail] == TITLE_MARK {
+        let len = u64::from_le_bytes(b[tail - 16..tail - 8].try_into().unwrap()) as usize;
+        let Some(at) = (tail - 16).checked_sub(len) else { return false };
+        let Some(t) = ipod_machine::pack::unpack(&b[at..tail - 16]).and_then(|r| ipod_machine::TitlePark::from_bytes(&r))
+        else {
+            return false;
+        };
+        title = Some(t);
+        tail = at;
+    }
     if n > tail {
         return false;
     }
     let Some(raw) = ipod_machine::pack::unpack(&b[..n]) else { return false };
     if !m.restore(&raw) {
         return false;
+    }
+    if let Some(t) = title {
+        if !m.title_unpark(&t) {
+            return false;
+        }
+        info!("firmware: resuming during a game");
     }
     let extra: serde_json::Value = serde_json::from_slice(&b[n..tail]).unwrap_or_default();
     let Some(bcm) = m.mem.bcm.as_mut() else { return false };
@@ -298,7 +325,11 @@ fn seed_clock(m: &mut Machine) {
 /// snapshot's length (8 bytes LE). A snapshot rebuilds the chip from its memory alone, so without
 /// the table every RetailOS flip after a resume names a surface the chip no longer knows and the
 /// panel never changes again.
-fn park(m: &Machine, drive: &Path) {
+///
+/// Parked during a game, the game's host side follows the table: the packed
+/// [`ipod_machine::TitlePark`], its length (8 bytes LE) and [`TITLE_MARK`], before the snapshot's
+/// length.
+fn park(m: &Machine, drive: &Path, title: Option<&ipod_machine::TitlePark>) {
     let mut img = ipod_machine::pack::pack(&m.snapshot());
     let n = img.len() as u64;
     if let Some(b) = m.mem.bcm.as_ref() {
@@ -308,6 +339,12 @@ fn park(m: &Machine, drive: &Path) {
             "next_surface": b.next_surface,
         });
         img.extend_from_slice(extra.to_string().as_bytes());
+    }
+    if let Some(t) = title {
+        let packed = ipod_machine::pack::pack(&t.to_bytes());
+        img.extend_from_slice(&packed);
+        img.extend_from_slice(&(packed.len() as u64).to_le_bytes());
+        img.extend_from_slice(TITLE_MARK);
     }
     img.extend_from_slice(&n.to_le_bytes());
     let path = park_path(drive);
@@ -672,13 +709,15 @@ pub fn run(booted: Booted, drive: &Path, link: Arc<Link>) {
     // has already reloaded the co-processor, and a resume into a game that is gone only costs a
     // boot, where one into a game that is still there stops the iPod.
     let drawing = m.title_gl && m.mem.usec.wrapping_sub(swaps.1) < TITLE_GONE_USEC;
-    if !failed && (m.title_running() || drawing) {
-        // A game's drawing state is the host's and a snapshot cannot carry it (see
-        // `Machine::title_running`): the next start boots afresh, as after a battery pull.
-        info!("firmware: stopped during a game; the next start boots afresh");
+    // A game's drawing state is the host's and the snapshot does not carry it, so a park during
+    // one carries it beside (see `Machine::title_park`).
+    let in_game = m.title_running() || drawing || m.title_loading();
+    let title = if in_game { m.title_park() } else { None };
+    if !failed && in_game && title.is_none() {
+        info!("firmware: stopped during a game it cannot keep; the next start boots afresh");
         forget_parked(drive);
     } else if !failed {
-        park(&m, drive);
+        park(&m, drive, title.as_ref());
         save_screen(&m, drive);
     }
     link.done.store(true, Ordering::SeqCst);

@@ -12,6 +12,7 @@ extern crate log;
 
 pub mod config;
 mod drive_games;
+mod title_host;
 pub mod db;
 pub mod firmware;
 pub mod ipg;
