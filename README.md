@@ -310,8 +310,7 @@ up FairPlay for the synced library.
 Synced this way from iOpenPod 2.1.4, the 5.5G takes all 56 of the project's
 titles for it (the 49 shared with the nano and the 5G-only ones such as LOST,
 musika, Royal Solitaire and Vortex), and every one tried plays. The nano takes
-its 49, and 47 play; Spore Origins and Tiger Woods PGA TOUR stop on their
-loading screens on the emulated nano, decrypted or not, but play on the 5.5G.
+its 49, and all of them play.
 RetailOS keeps its settings in memory and the app parks it rather than turning
 it off, so after a sync the 5.5G asks for its language again.
 
