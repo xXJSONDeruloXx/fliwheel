@@ -15,11 +15,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::memory::Memory;
 
-pub(super) const FB_WIDTH: usize = 320;
-pub(super) const FB_HEIGHT: usize = 240;
+pub const FB_WIDTH: usize = 320;
+pub const FB_HEIGHT: usize = 240;
 
 /// Guest memory as the renderer sees it: unmapped reads are zero.
-pub(super) struct GuestMem<'a, M: Memory>(pub &'a mut M);
+pub struct GuestMem<'a, M: Memory>(pub &'a mut M);
 
 impl<'a, M: Memory> GuestMem<'a, M> {
     fn read8(&mut self, a: u32) -> u8 {
@@ -88,7 +88,7 @@ enum MatrixOp {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct RetailGl {
+pub struct RetailGl {
     /// RGB, top row first.
     pub framebuffer: Vec<u8>,
     textures: HashMap<u32, Texture>,
@@ -124,6 +124,31 @@ pub(super) struct RetailGl {
 }
 
 impl RetailGl {
+    /// Everything the model holds, for a save state.
+    pub fn save(&self) -> Option<Vec<u8>> {
+        bincode::serialize(self).ok()
+    }
+
+    /// A model [`RetailGl::save`] kept.
+    pub fn load(b: &[u8]) -> Option<RetailGl> {
+        bincode::deserialize(b).ok()
+    }
+
+
+    /// The model as `title` (a [`super::canonical_title`]) needs it.
+    pub fn for_title(title: &str) -> RetailGl {
+        let mut gl = RetailGl::new();
+        // Cubis 2 tints its grey cube texture with the colour register (a
+        // yellow, orange, pink or green cube is the same texture and a
+        // different register), so the register must modulate there. LOST
+        // and the Sims set the register to unrelated values, so the
+        // default ignores it.
+        if title == "99999" || title.starts_with("fp-cubis2_") {
+            gl.no_modulate = false;
+        }
+        gl
+    }
+
     pub fn new() -> RetailGl {
         RetailGl {
             framebuffer: vec![0; FB_WIDTH * FB_HEIGHT * 3],

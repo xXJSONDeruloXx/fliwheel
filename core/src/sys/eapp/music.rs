@@ -410,7 +410,13 @@ fn atoms(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 pub fn file_duration_ms(path: &Path) -> Option<u32> {
     let b = fs::read(path).ok()?;
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    match ext.as_str() {
+    bytes_duration_ms(&b, &ext)
+}
+
+/// [`file_duration_ms`] for a file already read, given its extension in lower case.
+pub fn bytes_duration_ms(b: &[u8], ext: &str) -> Option<u32> {
+    let path = Path::new("");
+    match ext {
         "mp3" => mp3_duration_ms(&b),
         "wav" => {
             if b.len() < 44 || &b[0..4] != b"RIFF" {

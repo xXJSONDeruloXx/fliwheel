@@ -27,7 +27,7 @@ mod rasterizer;
 pub mod music;
 mod nano;
 mod nano_gl;
-mod retail_gl;
+pub mod retail_gl;
 mod retail_io;
 mod usse;
 pub use gl_decode::{
@@ -3028,16 +3028,7 @@ impl Eapp {
 
     fn handle_open_gl_import(&mut self, ordinal: u32, args: [u32; 4]) -> u32 {
         if self.retail_gl.is_none() && self.retail_gl_wanted() {
-            let mut gl = retail_gl::RetailGl::new();
-            // Cubis 2 tints its grey cube texture with the colour register (a
-            // yellow, orange, pink or green cube is the same texture and a
-            // different register), so the register must modulate there. LOST
-            // and the Sims set the register to unrelated values, so the
-            // default ignores it.
-            if self.metadata.title == "99999" || self.metadata.title.starts_with("fp-cubis2_") {
-                gl.no_modulate = false;
-            }
-            self.retail_gl = Some(gl);
+            self.retail_gl = Some(retail_gl::RetailGl::for_title(&self.metadata.title));
             info!(target: "EAPP_GL", "retail GL model active for {}", self.metadata.title);
         }
         if self.retail_gl.is_some() {
@@ -14698,7 +14689,7 @@ fn make_controls(input_state: Arc<Mutex<EappInputState>>) -> EappBinds {
 /// (`88908`), so an executable that is byte-for-byte the same build as a scene title is mapped to
 /// that title's id. Rules hold build-specific addresses, so a different build of the same game is
 /// deliberately *not* mapped: it gets `fp-<executable stem>` and the generic retail paths.
-fn canonical_title(bundle_dir: &Path, executable_path: &Path) -> String {
+pub fn canonical_title(bundle_dir: &Path, executable_path: &Path) -> String {
     const SCENE_BUILDS: &[(&str, &str)] = &[
         ("twa_1_1_2864394", "11002"),
         ("testprep_1_1_2966736", "11050"),
