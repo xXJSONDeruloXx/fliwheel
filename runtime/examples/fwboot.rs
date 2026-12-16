@@ -25,6 +25,10 @@ fn main() {
     let games = std::env::var_os("FWBOOT_LIBRARY")
         .map(|f| fliwheel_runtime::library::scan(&[std::path::PathBuf::from(f)]))
         .unwrap_or_default();
+    // FWBOOT_KEEP: a folder to keep the games RetailOS decrypts in, as the app does.
+    if let Some(dir) = std::env::var_os("FWBOOT_KEEP") {
+        fliwheel_runtime::unlocked::keep_in(dir.into(), || println!("kept a decrypted game"));
+    }
     // FWBOOT_NANO=1: the nano 3G (its decrypted OS in DATA_DIR/firmware-nano3g) instead of the 5.5G.
     let nano = std::env::var("FWBOOT_NANO").is_ok_and(|v| v == "1");
     let (w, h) = if nano { (nano3g::FB_W, nano3g::FB_H) } else { (FB_W, FB_H) };

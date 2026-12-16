@@ -69,9 +69,6 @@ fn identify(dir: &Path, fallback_name: &str) -> (String, String) {
 
 fn add_bundle(dir: &Path, name: &str, source: &Path, out: &mut Vec<Game>, seen: &mut HashSet<String>) {
     let (id, title) = identify(dir, name);
-    if !seen.insert(id.clone()) {
-        return;
-    }
     let mut platforms = Vec::new();
     let mut locked = Vec::new();
     for p in [1u32, 2] {
@@ -86,7 +83,19 @@ fn add_bundle(dir: &Path, name: &str, source: &Path, out: &mut Vec<Game>, seen: 
         // A bundle with no platform table: the runner takes its first executable.
         platforms.push(1);
     }
-    out.push(Game { id, title, dir: dir.to_path_buf(), platforms, locked, source: source.display().to_string() });
+    let game = Game { id, title, dir: dir.to_path_buf(), platforms, locked, source: source.display().to_string() };
+    if !seen.insert(game.id.clone()) {
+        // Found before: this copy only replaces one that plays on fewer models, such as the
+        // encrypted original of a game the iPod has decrypted.
+        if let Some(had) = out.iter_mut().find(|g| g.id == game.id) {
+            let plays = |g: &Game| g.platforms.len() - g.locked.len();
+            if plays(&game) > plays(had) {
+                *had = game;
+            }
+        }
+        return;
+    }
+    out.push(game);
 }
 
 fn scan_dir(dir: &Path, source: &Path, depth: u32, out: &mut Vec<Game>, seen: &mut HashSet<String>) {
@@ -208,6 +217,27 @@ mod tests {
         let ids: Vec<_> = games.iter().map(|g| g.id.as_str()).collect();
         assert!(ids.contains(&"15010") && ids.contains(&"66666"), "{ids:?}");
         assert_eq!(games.iter().find(|g| g.id == "15010").unwrap().title, "Spore Origins");
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    /// The encrypted original first and the copy the iPod decrypted after it: the copy is the
+    /// one listed, whichever folder is scanned first.
+    #[test]
+    fn a_decrypted_copy_replaces_the_encrypted_original() {
+        let tmp = std::env::temp_dir().join(format!("fliwheel-lib-dup-{}", std::process::id()));
+        let manifest = "<plist><key>Platforms</key><array><dict><key>PlatformID</key><integer>1</integer>\
+            <key>ExecutablePath</key><string>Executables/g.bin</string></dict></array></plist>";
+        let (locked, open) = (tmp.join("a").join("12100"), tmp.join("b").join("12100"));
+        for (d, exe) in [(&locked, &b"\x8f\x13encrypted"[..]), (&open, &b"eapp\x00\x10\x00\x10"[..])] {
+            fs::create_dir_all(d.join("Executables")).unwrap();
+            fs::write(d.join("Manifest.plist"), manifest).unwrap();
+            fs::write(d.join("Executables").join("g.bin"), exe).unwrap();
+        }
+        for order in [[tmp.join("a"), tmp.join("b")], [tmp.join("b"), tmp.join("a")]] {
+            let games = scan(&order);
+            assert_eq!(games.len(), 1);
+            assert_eq!((games[0].dir.as_path(), games[0].locked.as_slice()), (open.as_path(), &[][..]));
+        }
         let _ = fs::remove_dir_all(tmp);
     }
 }

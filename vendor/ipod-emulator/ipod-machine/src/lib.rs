@@ -4620,9 +4620,13 @@ pub struct Machine {
     /// PC reaches its entry its OpenGLES imports move to this machine's renderer; see
     /// [`Machine::adopt_title_gl`].
     title_pending: Option<(u32, u32, u32)>,
-    /// FairPlay's own decrypt of an encrypted title, as `(return address, image base, length)`:
-    /// when it returns 0 with an eApp in place, the title is adopted as a decrypted one is.
-    fp_decrypting: Option<(u32, u32, u32)>,
+    /// FairPlay's own decrypt of an encrypted title, as `(return address, image base, length,
+    /// the first bytes it was given)`: when it returns 0 with an eApp in place, the title is
+    /// adopted as a decrypted one is.
+    fp_decrypting: Option<(u32, u32, u32, Vec<u8>)>,
+    /// Told of each title FairPlay decrypts, as `(the first bytes of the encrypted executable,
+    /// the decrypted one)`, before RetailOS links it.
+    pub on_fp_decrypt: Option<Box<dyn FnMut(&[u8], &[u8]) + Send>>,
     /// Whether a RetailOS-loaded title draws with this machine's renderer: its frames are in
     /// `framebuffer` and `frames_presented` counts them, not the BCM.
     pub title_gl: bool,
@@ -5290,6 +5294,7 @@ impl Machine {
             reply_posted: None,
             title_pending: None,
             fp_decrypting: None,
+            on_fp_decrypt: None,
             title_gl: false,
             title_hosts: None,
             title_host: None,
@@ -11326,7 +11331,7 @@ impl Machine {
     #[inline]
     fn plain_eapp_call(&mut self, pc: u32, p: PlainEapp) -> bool {
         let at = |a: u32| pc == a || pc == a & 0x0fff_ffff;
-        if self.fp_decrypting.is_some_and(|(ret, _, _)| pc == ret) {
+        if self.fp_decrypting.as_ref().is_some_and(|d| pc == d.0) {
             self.fp_decrypted();
             return false;
         }
@@ -11336,14 +11341,21 @@ impl Machine {
         self.plain_eapp_answer(pc, p)
     }
 
+    /// How much of an encrypted title [`Machine::on_fp_decrypt`] is given to tell it by.
+    pub const FP_HEAD: u32 = 256;
+
     /// FairPlay's decrypt of an encrypted title returned: on success its image is the eApp a
     /// decrypted title would have been, so it draws with this machine's renderer the same way.
     #[cold]
     fn fp_decrypted(&mut self) {
-        let Some((_, base, len)) = self.fp_decrypting.take() else { return };
+        let Some((_, base, len, head)) = self.fp_decrypting.take() else { return };
         if self.cpu.regs[0] == 0 && self.mem.read32(base) == 0x7070_6165 {
             let entry = self.mem.read32(base.wrapping_add(0x14));
             self.title_pending = Some((entry, base, len));
+            if let Some(f) = self.on_fp_decrypt.as_mut() {
+                let image: Vec<u8> = (0..len).map(|i| self.mem.read8(base.wrapping_add(i))).collect();
+                f(&head, &image);
+            }
         }
     }
 
@@ -11353,7 +11365,8 @@ impl Machine {
         let r = self.cpu.regs;
         if at(p.decrypt) && r[0] != PLAIN_HANDLE {
             // An encrypted title: Apple's code decrypts it; see where it returns.
-            self.fp_decrypting = Some((r[14], r[2], r[3]));
+            let head = (0..r[3].min(Self::FP_HEAD)).map(|i| self.mem.read8(r[1].wrapping_add(i))).collect();
+            self.fp_decrypting = Some((r[14], r[2], r[3], head));
             return false;
         }
         if at(p.open) {

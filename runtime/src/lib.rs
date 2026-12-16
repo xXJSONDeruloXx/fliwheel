@@ -21,6 +21,7 @@ pub mod library;
 pub mod nano3g;
 pub mod server;
 pub mod states;
+pub mod unlocked;
 pub mod update;
 mod usbip;
 

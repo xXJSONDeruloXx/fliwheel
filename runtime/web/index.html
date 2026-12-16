@@ -1131,6 +1131,8 @@ async function exitGame() {
     if (parent !== window) parent.postMessage({ fliwheel: "quit" }, "*"); else location.href = "/";
     return;
   }
+  // A synced game the iPod's firmware decrypted is in the library now.
+  await reloadGames();
   $("menu").style.display = "flex";
   drawMenu();
 }

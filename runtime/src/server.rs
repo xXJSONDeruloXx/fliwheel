@@ -1370,6 +1370,13 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
         music_env: std::env::var_os("FLIWHEEL_MUSIC_DIR").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default(),
     });
     shared.rescan();
+    // Games synced to the 5.5G that RetailOS has decrypted play on their own too.
+    let weak = Arc::downgrade(&shared);
+    crate::unlocked::keep_in(shared.imported_dir().join(KEPT_DIR), move || {
+        if let Some(s) = weak.upgrade() {
+            s.rescan();
+        }
+    });
     let s2 = shared.clone();
     thread::spawn(move || serve_ws(s2, ws));
     let s3 = shared.clone();
@@ -1390,6 +1397,8 @@ pub const USBIP_ADDR: &str = "127.0.0.1:3241";
 pub const NANO_BUSID: &str = "1-1";
 /// The 5.5G's.
 pub const IPOD_BUSID: &str = "1-2";
+/// The imported folder's folder for games RetailOS decrypted (see [`crate::unlocked`]).
+const KEPT_DIR: &str = "From the iPod";
 
 /// An emulated iPod a computer can attach.
 #[derive(Clone, Copy)]

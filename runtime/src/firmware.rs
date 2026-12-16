@@ -193,6 +193,7 @@ pub fn build(drive: &Path, games: &[crate::library::Game]) -> Result<Booted, Str
     m.reply_posted = Some(Machine::RETAIL_1_3_REPLY_POSTED);
     let bundles = games.iter().filter(|g| g.platforms.contains(&1) && !g.locked.contains(&1)).map(|g| g.dir.clone()).collect();
     m.title_hosts = Some(crate::title_host::hosts(drive, bundles));
+    m.on_fp_decrypt = crate::unlocked::hook(drive);
     ipod_machine::map_hardware(&mut m, true);
     ipod_machine::seed_chip_id(&mut m);
 
