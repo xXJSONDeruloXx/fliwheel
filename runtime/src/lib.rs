@@ -15,11 +15,13 @@ mod drive_games;
 mod title_host;
 pub mod db;
 pub mod firmware;
+mod ipod_usb;
 pub mod ipg;
 pub mod library;
 pub mod nano3g;
 pub mod server;
 pub mod states;
 pub mod update;
+mod usbip;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

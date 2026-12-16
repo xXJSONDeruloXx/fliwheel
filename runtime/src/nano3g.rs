@@ -9,7 +9,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -177,6 +177,31 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
 
 /// Held by a running machine until it has parked, so the next one opens the drive after it.
 static RUNNING: Mutex<()> = Mutex::new(());
+/// A computer has the drive over USB (disk mode): the nano cannot start until it lets go.
+static ON_USB: AtomicBool = AtomicBool::new(false);
+
+/// Hand the drive to a computer, as a real nano does when it is plugged in: `false` if one has
+/// it already. From here no nano starts; `stop` stops one that is running, this waits until it
+/// has parked, then forgets the parked session, since the computer is about to change the drive
+/// under it, and RetailOS boots afresh afterwards, as it does after disk mode.
+pub fn lend_to_usb(dir: &Path, stop: impl FnOnce()) -> bool {
+    if ON_USB.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    stop();
+    drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    forget_parked(dir);
+    true
+}
+
+/// The computer has let go of the drive.
+pub fn back_from_usb() {
+    ON_USB.store(false, Ordering::SeqCst);
+}
+
+pub fn on_usb() -> bool {
+    ON_USB.load(Ordering::SeqCst)
+}
 
 pub struct Booted {
     pub machine: Machine,
@@ -205,6 +230,9 @@ fn set_clock(m: &mut Machine) {
 /// Build the nano and either resume the parked session or boot RetailOS from its entry.
 pub fn build(drive: &Path, osos: Vec<u8>, games: &[crate::library::Game]) -> Result<Booted, String> {
     drop(RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    if on_usb() {
+        return Err("The iPod nano is connected to a computer. Eject it there first.".into());
+    }
     // With no machine on the drive: a game added now is listed only by a fresh boot.
     match crate::drive_games::install(drive, n3g::mkdisk::BLOCK as u64, 2, games) {
         Ok(added) if !added.is_empty() => {

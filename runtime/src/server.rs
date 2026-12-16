@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use crate::config::{self, GameSettings, Settings};
 use crate::db;
-use crate::{firmware, nano3g};
+use crate::{firmware, ipod_usb, nano3g, usbip};
 use crate::library::{self, Game};
 use crate::states;
 
@@ -1374,7 +1374,106 @@ pub fn start(opts: Options) -> std::io::Result<Running> {
     thread::spawn(move || serve_ws(s2, ws));
     let s3 = shared.clone();
     thread::spawn(move || serve_http(s3, server));
+    let usb = std::env::var("FLIWHEEL_USBIP").unwrap_or_else(|_| USBIP_ADDR.into());
+    if usb != "off" {
+        if let Err(e) = usbip::serve(&usb, Arc::new(UsbExports(shared.clone()))) {
+            warn!("USB/IP: not serving on {usb}: {e}");
+        }
+    }
     Ok(Running { http_port, ws_port, shared })
+}
+
+/// Where a computer attaches the emulated iPods over USB/IP (3240, USB/IP's own port, is often
+/// taken by usbipd-win). `FLIWHEEL_USBIP` sets another address, or `off`.
+pub const USBIP_ADDR: &str = "127.0.0.1:3241";
+/// The nano's bus id on that server.
+pub const NANO_BUSID: &str = "1-1";
+
+/// The emulated iPods a computer can attach as if plugged in: the nano, once its drive exists.
+struct UsbExports(Arc<Shared>);
+
+impl usbip::Exports for UsbExports {
+    fn list(&self) -> Vec<usbip::Info> {
+        let dir = nano3g::dir(&self.0.opts.data_dir);
+        if nano3g::is_ready(&dir) && !nano3g::on_usb() {
+            vec![ipod_usb::info(&ipod_usb::NANO3G, NANO_BUSID)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn import(&self, busid: &str) -> Option<(usbip::Info, Box<dyn usbip::Device>)> {
+        let dir = nano3g::dir(&self.0.opts.data_dir);
+        if busid != NANO_BUSID || !nano3g::is_ready(&dir) {
+            return None;
+        }
+        let shared = self.0.clone();
+        let lent = nano3g::lend_to_usb(&dir, || {
+            let running = shared.session.lock().unwrap().as_ref().is_some_and(|s| s.id == NANO3G_ID);
+            if running {
+                stop_session(&shared);
+            }
+        });
+        if !lent {
+            return None;
+        }
+        let drive = nano3g::drive_path(&dir);
+        match n3g::mkdisk::guid(&drive).and_then(|g| ipod_usb::IpodDisk::open(&ipod_usb::NANO3G, &drive, g)) {
+            Ok(disk) => {
+                info!("iPod nano: connected to a computer over USB");
+                push_event(&shared, json!({"a": "usb", "on": true}));
+                Some((ipod_usb::info(&ipod_usb::NANO3G, NANO_BUSID), Box::new(Lent { disk, shared, back: false })))
+            }
+            Err(e) => {
+                warn!("iPod nano: cannot lend the drive: {e}");
+                nano3g::back_from_usb();
+                None
+            }
+        }
+    }
+}
+
+/// The nano's drive while a computer has it.
+struct Lent {
+    disk: ipod_usb::IpodDisk,
+    shared: Arc<Shared>,
+    /// The drive was given back (the computer ejected it or let go).
+    back: bool,
+}
+
+impl Lent {
+    fn give_back(&mut self) {
+        if !self.back {
+            self.back = true;
+            nano3g::back_from_usb();
+            info!("iPod nano: disconnected from the computer");
+            push_event(&self.shared, json!({"a": "usb", "on": false}));
+        }
+    }
+}
+
+impl usbip::Device for Lent {
+    fn control(&mut self, setup: [u8; 8], data: &[u8]) -> Result<Vec<u8>, ()> {
+        self.disk.control(setup, data)
+    }
+
+    fn bulk_out(&mut self, ep: u8, data: &[u8]) -> Result<(), ()> {
+        let r = self.disk.bulk_out(ep, data);
+        if self.disk.ejected {
+            self.give_back();
+        }
+        r
+    }
+
+    fn bulk_in(&mut self, ep: u8, len: usize) -> Option<Result<Vec<u8>, ()>> {
+        self.disk.bulk_in(ep, len)
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.give_back();
+    }
 }
 
 impl Shared {
