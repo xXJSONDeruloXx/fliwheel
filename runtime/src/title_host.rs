@@ -336,8 +336,23 @@ fn title_ids(bundles: &[PathBuf]) -> HashMap<u64, String> {
     ids
 }
 
+/// The title id of a game on the drive whose executable is `len` bytes: a game a computer synced
+/// (still encrypted, so only its length is known before RetailOS decrypts it), named as the app
+/// names the same bundle.
+fn drive_title(image: &Path, len: usize) -> Option<String> {
+    let mut fat = ipod_machine::fat::Fat32::open_ro(image).ok()?;
+    let found = fat.walk().ok()?.into_iter().find(|f| {
+        let p = f.path.to_ascii_lowercase();
+        f.size as usize == len && p.starts_with("/ipod_control/games_ro/") && p.contains("/executables/") && p.ends_with(".bin")
+    })?;
+    let exe = Path::new(&found.path);
+    let bundle = exe.parent()?.parent()?;
+    Some(eapp::canonical_title(bundle, exe))
+}
+
 /// A fresh host for each game RetailOS enters from `drive`, or the one a park kept. `bundles`
-/// are the library's games, to tell which one RetailOS entered.
+/// are the library's games, to tell which one RetailOS entered; one only on the drive is named
+/// from its bundle there.
 pub fn hosts(drive: &Path, bundles: Vec<PathBuf>) -> TitleHosts {
     let image = drive.to_path_buf();
     let ids: OnceLock<HashMap<u64, String>> = OnceLock::new();
@@ -348,8 +363,11 @@ pub fn hosts(drive: &Path, bundles: Vec<PathBuf>) -> TitleHosts {
                 (RetailGl::load(&k.gl)?, k.player)
             }
             None => {
-                let title = ids.get_or_init(|| title_ids(&bundles)).get(&image_key(loaded)).cloned();
-                info!("title: entered {}", title.as_deref().unwrap_or("a game not in the library"));
+                let title = ids
+                    .get_or_init(|| title_ids(&bundles))
+                    .get(&image_key(loaded))
+                    .cloned()
+                    .or_else(|| drive_title(&image, loaded.len()));                info!("title: entered {}", title.as_deref().unwrap_or("a game not in the library"));
                 (RetailGl::for_title(title.as_deref().unwrap_or_default()), Player::default())
             }
         };
