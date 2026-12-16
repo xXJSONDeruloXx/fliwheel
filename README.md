@@ -314,6 +314,12 @@ its 49, and all of them play.
 RetailOS keeps its settings in memory and the app parks it rather than turning
 it off, so after a sync the 5.5G asks for its language again.
 
+A game played once this way also plays on its own, without the firmware and
+without keys: when the 5.5G's FairPlay decrypts a synced game, fliwheel copies
+it off the drive with the decrypted executable into
+`imported/From the iPod` in its data folder, and the library lists that copy
+in place of any encrypted one.
+
 ## Purchased (FairPlay) titles
 
 A bundle whose executable is still encrypted is decrypted in memory at load
