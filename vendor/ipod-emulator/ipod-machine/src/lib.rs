@@ -4620,6 +4620,9 @@ pub struct Machine {
     /// PC reaches its entry its OpenGLES imports move to this machine's renderer; see
     /// [`Machine::adopt_title_gl`].
     title_pending: Option<(u32, u32, u32)>,
+    /// FairPlay's own decrypt of an encrypted title, as `(return address, image base, length)`:
+    /// when it returns 0 with an eApp in place, the title is adopted as a decrypted one is.
+    fp_decrypting: Option<(u32, u32, u32)>,
     /// Whether a RetailOS-loaded title draws with this machine's renderer: its frames are in
     /// `framebuffer` and `frames_presented` counts them, not the BCM.
     pub title_gl: bool,
@@ -5286,6 +5289,7 @@ impl Machine {
             plain_eapp: None,
             reply_posted: None,
             title_pending: None,
+            fp_decrypting: None,
             title_gl: false,
             title_hosts: None,
             title_host: None,
@@ -11322,16 +11326,36 @@ impl Machine {
     #[inline]
     fn plain_eapp_call(&mut self, pc: u32, p: PlainEapp) -> bool {
         let at = |a: u32| pc == a || pc == a & 0x0fff_ffff;
+        if self.fp_decrypting.is_some_and(|(ret, _, _)| pc == ret) {
+            self.fp_decrypted();
+            return false;
+        }
         if !(at(p.open) || at(p.decrypt) || at(p.close)) {
             return false;
         }
         self.plain_eapp_answer(pc, p)
     }
 
+    /// FairPlay's decrypt of an encrypted title returned: on success its image is the eApp a
+    /// decrypted title would have been, so it draws with this machine's renderer the same way.
+    #[cold]
+    fn fp_decrypted(&mut self) {
+        let Some((_, base, len)) = self.fp_decrypting.take() else { return };
+        if self.cpu.regs[0] == 0 && self.mem.read32(base) == 0x7070_6165 {
+            let entry = self.mem.read32(base.wrapping_add(0x14));
+            self.title_pending = Some((entry, base, len));
+        }
+    }
+
     #[cold]
     fn plain_eapp_answer(&mut self, pc: u32, p: PlainEapp) -> bool {
         let at = |a: u32| pc == a || pc == a & 0x0fff_ffff;
         let r = self.cpu.regs;
+        if at(p.decrypt) && r[0] != PLAIN_HANDLE {
+            // An encrypted title: Apple's code decrypts it; see where it returns.
+            self.fp_decrypting = Some((r[14], r[2], r[3]));
+            return false;
+        }
         if at(p.open) {
             if r[2] < 0x28 || self.mem.read32(r[1]) != 0x7070_6165 || self.mem.read32(r[1].wrapping_add(4)) != 0x1000_1000 {
                 return false;
